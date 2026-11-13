@@ -89,6 +89,10 @@ Why: tendon, wrap or `lmax` edits can move muscles outside `[lmin, lmax]` with z
 Changed: myo_sim/physics/muscle_strength.py, myo_sim/physics/__init__.py, tests/test_physics_muscle_strength.py, docs/wiki/index.md, docs/wiki/model-parameters.md, docs/wiki/repository-map.md, docs/wiki/testing-guide.md, CHANGELOG.md
 Why: move isometric MVC torque probing (`max_torque_terms`) and per-muscle bounded least-squares strength calibration (`calibrate_muscle_strength`, pure NumPy BVLS) from MyoHub/myosuite#649 into `myo_sim` so models can be personalized to measured joint torques without MyoSuite or SciPy.
 
+## 2026-11-13 — Preserve principal moments in native archives
+Changed: myo_sim/authoring/archive.py, tests/test_authoring_archive.py, docs/wiki/authoring.md
+Why: archive XML now reuses the generated-XML precision helper so valid edited planar inertias reload without balancing, changing the source, or changing fingerprint contracts.
+
 ## 2026-11-13 — Keep anatomy geometry stable at finite numeric extremes
 Changed: myo_sim/authoring/interchange.py, tests/test_authoring_interchange_numeric.py, docs/wiki/authoring.md
 Why: real-only pose validation prevents silent complex-value truncation, scaled quaternion normalization avoids overflow and underflow, and stable radial norms preserve inside-wrap flags across geometric scales without mutating source or caller arrays.
