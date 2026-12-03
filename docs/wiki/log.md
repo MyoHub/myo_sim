@@ -2,6 +2,10 @@
 
 Append-only maintenance log, most recent first.
 
+## 2026-11-23 — Select muscles when scaling strength; add max_joint_torque
+Changed: myo_sim/physics/muscle_strength.py, tests/test_physics_muscle_strength.py, docs/wiki/model-parameters.md, docs/wiki/testing-guide.md, CHANGELOG.md, docs/wiki/log.md
+Why: downstream participant calibration scaled agonist subsets and probed joint torque capacity with fatigue caps in application code; both are model-level and now live here, with every unselected actuator left bit-identical.
+
 ## 2026-11-23 - OpenSim comparison: mass, inertia and axis-mapping tests from MyoSuite #564
 Changed: tests/test_opensim_pose_comparison.py, docs/wiki/testing-guide.md, docs/wiki/log.md
 Why: MyoSuite #564 checked per-body mass and inertia ratios against OpenSim (including the preserved-mass cases), the affine inertia rule (probe and MyoLeg bodies) and the root and torso axis mapping; the comparison tests here did not.
