@@ -1,4 +1,4 @@
-"""Dependency-safe deletion of joints and tendons from an editable ``MjSpec``."""
+"""Delete joints and tendons from an editable ``MjSpec`` before adding keyframes."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ def delete_tendon(spec: mujoco.MjSpec, tendon: mujoco.MjsTendon) -> None:
         if a.trntype == mujoco.mjtTrn.mjTRN_TENDON and a.target == name:
             _delete_actuator(spec, a)
     for e in list(spec.equalities):
-        if e.type == mujoco.mjtEq.mjEQ_TENDON and name in (e.name1, e.name2):
+        if name and e.type == mujoco.mjtEq.mjEQ_TENDON and name in (e.name1, e.name2):
             spec.delete(e)
     for s in list(spec.sensors):
         if s.objtype == mujoco.mjtObj.mjOBJ_TENDON and s.objname == name:
@@ -33,11 +33,11 @@ def delete_tendon(spec: mujoco.MjSpec, tendon: mujoco.MjsTendon) -> None:
 
 
 def delete_joint(spec: mujoco.MjSpec, joint: mujoco.MjsJoint) -> None:
-    """Delete *joint* together with every element that references it.
+    """Delete *joint* together with its dependent tendons, equalities, actuators and sensors.
 
     Removes the fixed tendons that use the joint (with their own dependents,
     see :func:`delete_tendon`), joint equalities, joint actuators and joint
-    sensors, so the spec still compiles afterwards.
+    sensors. Rebuild keyframes if the model dimensions change.
 
     Args:
         spec: Spec that owns *joint*.
@@ -48,7 +48,7 @@ def delete_joint(spec: mujoco.MjSpec, joint: mujoco.MjsJoint) -> None:
         if any(w.type == mujoco.mjtWrap.mjWRAP_JOINT and getattr(w.target, "name", None) == name for w in t.path):
             delete_tendon(spec, t)
     for e in list(spec.equalities):
-        if e.type == mujoco.mjtEq.mjEQ_JOINT and name in (e.name1, e.name2):
+        if name and e.type == mujoco.mjtEq.mjEQ_JOINT and name in (e.name1, e.name2):
             spec.delete(e)
     for a in list(spec.actuators):
         if a.trntype in (mujoco.mjtTrn.mjTRN_JOINT, mujoco.mjtTrn.mjTRN_JOINTINPARENT) and a.target == name:

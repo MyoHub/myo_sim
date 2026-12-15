@@ -210,7 +210,7 @@ Thin wrappers around `spec.body(name)` / `spec.site(name)` that raise a clear `V
 
 ### `delete_joint(spec, joint)`, `delete_tendon(spec, tendon)` and `immobilize_subtree(spec, body)`
 
-`myo_sim.build.spec_edit` deletes elements together with everything that references them, so the edited spec still compiles. `delete_tendon` removes the tendon, the actuators on it (and their sensors), tendon equalities naming it and its sensors. `delete_joint` removes the joint, the fixed tendons that use it (via `delete_tendon`), joint equalities naming it, joint and jointinparent actuators on it (and their sensors) and its sensors. `immobilize_subtree` deletes every joint of a body and its descendants and returns the joint names in traversal order; sites, geoms and bodies stay. `spec.delete(joint)` alone leaves dangling references that fail at compile time.
+`myo_sim.build.spec_edit` removes named dependencies during model edits. Apply the edits before adding keyframes. Existing keyframes can retain stale position, velocity, activation and control vectors when dimensions change. Rebuild them for the final joint and actuator order. `delete_tendon` removes the tendon, the actuators on it (and their sensors), tendon equalities naming it and its sensors. `delete_joint` removes the joint, the fixed tendons that use it (via `delete_tendon`), joint equalities naming it, joint and jointinparent actuators on it (and their sensors) and its sensors. `immobilize_subtree` deletes every joint of a body and its descendants and returns the joint names in traversal order; sites, geoms and bodies stay. `spec.delete(joint)` alone leaves dangling references that fail at compile time.
 
 ## Contact Injection Pattern
 

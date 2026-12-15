@@ -87,6 +87,30 @@ def test_delete_tendon_removes_only_its_dependents() -> None:
     assert n["joints"] == {"j1", "j2", "j3", "j4"}
 
 
+def test_unnamed_deletions_preserve_one_sided_equalities() -> None:
+    spec = mujoco.MjSpec.from_string("""
+    <mujoco>
+      <worldbody>
+        <body><joint/><geom size=".1"/></body>
+        <body><joint name="j"/><geom size=".1"/></body>
+      </worldbody>
+      <tendon>
+        <fixed><joint joint="j" coef="2"/></fixed>
+        <fixed name="t"><joint joint="j" coef="1"/></fixed>
+      </tendon>
+      <equality>
+        <joint joint1="j"/>
+        <tendon tendon1="t"/>
+      </equality>
+    </mujoco>
+    """)
+    assert spec.compile().neq == 2
+    delete_joint(spec, spec.joints[0])
+    delete_tendon(spec, spec.tendons[0])
+    model = spec.compile()
+    assert (model.njnt, model.ntendon, model.neq) == (1, 1, 2)
+
+
 def test_delete_joint_removes_only_its_dependents() -> None:
     spec = mujoco.MjSpec.from_string(XML)
     delete_joint(spec, spec.joint("j4"))

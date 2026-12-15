@@ -2,6 +2,11 @@
 
 Append-only maintenance log, most recent first.
 
+## 2026-12-15 Retain independent equalities during unnamed deletions
+
+Changed: myo_sim/build/spec_edit.py, tests/test_spec_edit.py, docs/wiki/build-and-composition.md
+Why: An unnamed joint or tendon shared the empty string with the omitted second target of an unrelated equality.
+
 ## 2026-11-23 — Require MuJoCo 3.11 for wrap targets on copied specs
 Changed: pyproject.toml, uv.lock, .github/workflows/ci.yml, tests/test_spec_edit.py, docs/wiki/testing-guide.md, CHANGELOG.md, docs/wiki/log.md
 Why: before MuJoCo 3.11, reading `MjsWrap.target` on a copied spec dereferenced a null model pointer and crashed (google-deepmind/mujoco#3406); `delete_joint` reads wrap targets and MyoSuite calls it on copied specs.
