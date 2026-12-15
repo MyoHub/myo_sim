@@ -66,6 +66,8 @@ def test_shift_moves_and_span_rescales_the_native_muscle_curve(model: mujoco.MjM
 @pytest.mark.parametrize(
     ("kwargs", "match"),
     [
+        ({"span": 1e-17}, "increasing"),
+        ({"shift": 1e20}, "increasing"),
         ({"span": 0.0}, "span"),
         ({"span": np.nan}, "span"),
         ({"span": np.array([1.0, -1.0, 1.0])}, "span"),

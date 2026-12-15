@@ -45,7 +45,7 @@ def scale_muscle_operating_range(
     Raises:
         ValueError: If a name is unknown, duplicated or not a muscle, a selected
             factor is invalid, a selected range is not increasing (``l1 > l0``) or
-            a result is not finite. Nothing is modified in that case.
+            a result is nonfinite or has zero width. Nothing is modified in that case.
     """
     selected = _selected_muscles(model, muscles)
     span_all = np.broadcast_to(np.asarray(span, dtype=np.float64), (model.nu,))
@@ -63,4 +63,6 @@ def scale_muscle_operating_range(
         scaled = np.column_stack([mid + shift_sel - span_sel * half, mid + shift_sel + span_sel * half])
     if not np.all(np.isfinite(scaled)):
         raise ValueError("Transformed lengthrange must be finite")
+    if np.any(scaled[:, 1] <= scaled[:, 0]):
+        raise ValueError("Transformed lengthrange must be strictly increasing")
     model.actuator_lengthrange[selected] = scaled

@@ -2,6 +2,11 @@
 
 Append-only maintenance log, most recent first.
 
+## 2026-12-15 Reject collapsed muscle operating ranges
+
+Changed: myo_sim/physics/muscle_operating_range.py, tests/test_physics_muscle_operating_range.py
+Why: A small span or a large midpoint shift can round both endpoints to the same finite value.
+
 ## 2026-11-23 — Add muscle operating-range transform
 Changed: myo_sim/physics/muscle_operating_range.py, myo_sim/physics/__init__.py, tests/test_physics_muscle_operating_range.py, docs/wiki/model-parameters.md, docs/wiki/repository-map.md, docs/wiki/testing-guide.md, CHANGELOG.md, docs/wiki/log.md
 Why: subject calibration downstream edited `actuator_lengthrange` directly with a silent half-width floor; the transform is model-level, documents its effect on MuJoCo's optimal fibre length and rejects degenerate ranges.
