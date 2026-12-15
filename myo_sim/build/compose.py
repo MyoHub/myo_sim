@@ -911,7 +911,11 @@ def write_spec_xml(spec: mujoco.MjSpec, output_path: Path) -> None:
                 used.add(name)
                 temporary_names[tag].add(name)
     model = export.compile()
-    asset_dir = os.path.relpath(ROOT, output_path.parent)
+    try:
+        asset_dir = os.path.relpath(ROOT, output_path.parent)
+    except ValueError:
+        # Windows cannot form a relative path between drives.
+        asset_dir = ROOT.as_posix()
     root = ET.fromstring(sanitize_spec_xml(export.to_xml(), asset_dir=asset_dir, model=model))
     for tag, names in temporary_names.items():
         for element in root.iter(tag):
