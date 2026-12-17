@@ -55,8 +55,11 @@ tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT
 
 # 1. pre-commit hooks on the branch's changes (skipped by --fix, which runs them itself)
 if ((!fix)); then
-  if command -v pre-commit >/dev/null 2>&1; then
-    if pre-commit run --hook-stage pre-commit --from-ref "$mb" --to-ref "$head" >"$tmp" 2>&1; then
+  # The documented setup (`uv run pre-commit install`) puts pre-commit in the project environment, not on PATH.
+  precommit="$(command -v pre-commit || true)"
+  [[ -z "$precommit" && -x "$root/.venv/bin/pre-commit" ]] && precommit="$root/.venv/bin/pre-commit"
+  if [[ -n "$precommit" ]]; then
+    if "$precommit" run --hook-stage pre-commit --from-ref "$mb" --to-ref "$head" >"$tmp" 2>&1; then
       record precommit pass -
     else
       record precommit fail "$tmp"; cat "$tmp"
