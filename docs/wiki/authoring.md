@@ -11,22 +11,6 @@ the anatomy JSON and emit selected-edit patches using the contracts below.
 
 ## Export and apply
 
-```bash
-uv run python -m myo_sim.authoring export --model myoelbow --joint-sweep r_elbow_flex --output elbow.json
-uv run python -m myo_sim.authoring apply --model myoelbow --patch edits.json --output edited-elbow.zip
-```
-
-Both commands also accept `--xml source.xml` or a native model zip instead of
-`--model`. The CLI protects existing outputs unless `--overwrite` is given.
-ZIP inputs are recognized by their contents, independently of their filename
-extension. XML sources and patch JSON inputs require separate output files.
-`apply` can replace its input ZIP with `--overwrite`; a rejected patch leaves
-that ZIP unchanged.
-Create `edits.json` using the patch contract below and the fingerprint/version
-from `elbow.json`.
-
-The same workflow is available in Python:
-
 ```python
 import json
 from pathlib import Path
@@ -41,6 +25,11 @@ patch = json.loads(Path("edits.json").read_text(encoding="utf-8"))
 edited = apply_model_patch(source, patch)
 save_model_archive(edited, "edited-elbow.zip")
 ```
+
+Create `edits.json` using the patch contract below and the fingerprint/version
+from `elbow.json`. `save_model_archive` refuses an existing output unless
+`overwrite=True` is given, and `mujoco.MjSpec.from_zip` loads the archive.
+Editor command lines belong with the editor integration.
 
 Export evaluates optional `(frames, nq)` finite real poses after normalizing free/ball
 quaternions and projecting active joint couplings. Normalization preserves the

@@ -97,8 +97,12 @@ applies source-bound attachment/inertia edits to a copied `MjSpec`, and saves
 validated portable model archives. Editor integrations can use the generic
 data contract independently.
 
-```bash
-uv run python -m myo_sim.authoring export --model myoelbow --output elbow.json
+```python
+import myo_sim
+from myo_sim.authoring import export_model
+
+model = myo_sim.load_spec("myoelbow").compile()
+export_model(model, "elbow.json", source_model="myoelbow")
 ```
 
 See the [authoring contract and workflow](docs/wiki/authoring.md), including

@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from myo_sim import authoring
-from myo_sim.authoring import cli
+from myo_sim.authoring import archive as archive_module
 
 
 @pytest.fixture
@@ -42,20 +42,12 @@ def inputs(tmp_path: Path) -> tuple[Path, Path]:
     return source, patch
 
 
-def _run(operation: str, source: Path, patch: Path, output: Path, *, overwrite: bool = False) -> Any:
-    if operation == "archive":
-        return authoring.save_model_archive(mujoco.MjSpec.from_file(str(source)), output, overwrite=overwrite)
-    args = [operation, "--xml", str(source), "--output", str(output)]
-    if operation == "apply":
-        args += ["--patch", str(patch)]
-    if overwrite:
-        args.append("--overwrite")
-    return cli.main(args)
+def _archive(source: Path, output: Path, *, overwrite: bool = False) -> Path:
+    return authoring.save_model_archive(mujoco.MjSpec.from_file(str(source)), output, overwrite=overwrite)
 
 
-@pytest.mark.parametrize("operation", ["export", "apply", "archive"])
 def test_no_overwrite_preserves_a_writer_that_finishes_at_publication(
-    inputs: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+    inputs: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source, patch = inputs
     output = tmp_path / "competing-output"
@@ -74,20 +66,18 @@ def test_no_overwrite_preserves_a_writer_that_finishes_at_publication(
         monkeypatch.setattr(Path, "rename", competing_writer)
     else:
         monkeypatch.setattr(os, "link", competing_writer)
-    expected = FileExistsError if operation == "archive" else SystemExit
-    with pytest.raises(expected):
-        _run(operation, source, patch, output)
+    with pytest.raises(FileExistsError):
+        _archive(source, output)
 
     assert len(calls) == 1
     assert output.read_bytes() == written
     assert set(tmp_path.iterdir()) == {source, patch, output}
 
 
-@pytest.mark.parametrize("operation", ["export", "apply", "archive"])
 def test_existing_output_is_refused_before_any_native_compilation(
-    inputs: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+    inputs: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    source, patch = inputs
+    source, _ = inputs
     output = tmp_path / "existing-output"
     output.write_bytes(b"keep this output")
 
@@ -95,106 +85,41 @@ def test_existing_output_is_refused_before_any_native_compilation(
         raise AssertionError("Existing outputs must be refused before compilation")
 
     monkeypatch.setattr(mujoco.MjSpec, "compile", forbidden_compile)
-    expected = FileExistsError if operation == "archive" else SystemExit
-    with pytest.raises(expected):
-        _run(operation, source, patch, output)
+    with pytest.raises(FileExistsError):
+        _archive(source, output)
     assert output.read_bytes() == b"keep this output"
 
 
-@pytest.mark.parametrize("operation", ["export", "apply"])
-def test_cli_refuses_output_aliasing_source_xml(inputs: tuple[Path, Path], tmp_path: Path, operation: str) -> None:
-    source, patch = inputs
-    before = source.read_bytes()
-    folder = tmp_path / "alias"
-    folder.mkdir()
-    output = folder / ".." / source.name
-    with pytest.raises(SystemExit) as error:
-        _run(operation, source, patch, output, overwrite=True)
-    assert error.value.code == 2
-    assert source.read_bytes() == before
-
-
-def test_cli_refuses_output_aliasing_patch(inputs: tuple[Path, Path], tmp_path: Path) -> None:
-    source, patch = inputs
-    before = patch.read_bytes()
-    folder = tmp_path / "alias"
-    folder.mkdir()
-    with pytest.raises(SystemExit) as error:
-        _run("apply", source, patch, folder / ".." / patch.name, overwrite=True)
-    assert error.value.code == 2
-    assert patch.read_bytes() == before
-
-
-def test_in_place_archive_apply_is_explicit_and_preserves_input_on_failure(inputs: tuple[Path, Path], tmp_path: Path) -> None:
+def test_in_place_archive_update_requires_overwrite(inputs: tuple[Path, Path], tmp_path: Path) -> None:
     source, patch = inputs
     archive = tmp_path / "instance.model"
-    authoring.save_model_archive(mujoco.MjSpec.from_file(str(source)), archive)
-    model = mujoco.MjSpec.from_zip(archive).compile()
+    _archive(source, archive)
+    spec = mujoco.MjSpec.from_zip(archive)
     document = json.loads(patch.read_text())
-    document["fingerprint"] = authoring.model_fingerprint(model)
-    patch.write_text(json.dumps(document))
+    document["fingerprint"] = authoring.model_fingerprint(spec.copy().compile())
+    edited = authoring.apply_model_patch(spec, document)
     before = archive.read_bytes()
 
-    with pytest.raises(SystemExit):
-        _run("export", archive, patch, archive, overwrite=True)
-    with pytest.raises(SystemExit):
-        _run("apply", archive, patch, archive)
+    with pytest.raises(FileExistsError):
+        authoring.save_model_archive(edited, archive)
     assert archive.read_bytes() == before
 
-    assert _run("apply", archive, patch, archive, overwrite=True) == 0
+    authoring.save_model_archive(edited, archive, overwrite=True)
     np.testing.assert_allclose(mujoco.MjSpec.from_zip(archive).compile().site("s").pos, [0.2, 0, 0])
-    before = archive.read_bytes()
-    document["fingerprint"] = "wrong"
-    patch.write_text(json.dumps(document))
-    with pytest.raises(SystemExit):
-        _run("apply", archive, patch, archive, overwrite=True)
-    assert archive.read_bytes() == before
 
 
-def test_cli_apply_cannot_replace_a_referenced_disk_asset(inputs: tuple[Path, Path], tmp_path: Path) -> None:
-    source, patch = inputs
-    asset = tmp_path / "tetra.obj"
-    asset.write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nf 1 3 2\nf 1 2 4\nf 2 3 4\nf 3 1 4\n")
-    source.write_text(
-        '<mujoco><asset><mesh name="m" file="tetra.obj"/></asset><worldbody>'
-        '<body><joint/><geom type="mesh" mesh="m"/></body></worldbody></mujoco>'
-    )
-    document = json.loads(patch.read_text())
-    document.update(fingerprint=authoring.model_fingerprint(mujoco.MjSpec.from_file(str(source)).compile()), sites=[])
-    patch.write_text(json.dumps(document))
-    before = asset.read_bytes()
-    with pytest.raises(SystemExit) as error:
-        _run("apply", source, patch, asset, overwrite=True)
-    assert error.value.code == 2
-    assert asset.read_bytes() == before
-
-
-def test_replacing_a_distinct_hardlink_output_keeps_source_input(inputs: tuple[Path, Path], tmp_path: Path) -> None:
-    source, patch = inputs
-    alias = tmp_path / "output.json"
-    try:
-        os.link(source, alias)
-    except OSError as error:
-        pytest.skip(f"Hardlinks unavailable: {error}")
-    before = source.read_bytes()
-    assert _run("export", source, patch, alias, overwrite=True) == 0
-    assert source.read_bytes() == before
-    assert json.loads(alias.read_text())["schema"] == 2
-
-
-def test_failed_export_removes_partial_output_and_preserves_destination(
+def test_failed_archive_removes_partial_output_and_preserves_destination(
     inputs: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source, patch = inputs
-    output = tmp_path / "previous.json"
+    output = tmp_path / "previous.zip"
     output.write_bytes(b"previous completed output")
 
-    def partial_export(model: mujoco.MjModel, staged: Path, **kwargs: Any) -> None:
-        staged.write_bytes(b"partial output")
-        raise OSError("write failed")
+    def failed_check(*args: Any, **kwargs: Any) -> None:
+        raise ValueError("equivalence check failed")
 
-    monkeypatch.setattr(authoring, "export_model", partial_export)
-    with pytest.raises(SystemExit):
-        _run("export", source, patch, output, overwrite=True)
+    monkeypatch.setattr(archive_module, "_validate_equivalence", failed_check)
+    with pytest.raises(ValueError, match="equivalence check failed"):
+        _archive(source, output, overwrite=True)
     assert output.read_bytes() == b"previous completed output"
     assert set(tmp_path.iterdir()) == {source, patch, output}

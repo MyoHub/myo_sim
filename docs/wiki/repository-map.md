@@ -36,7 +36,7 @@ myo_sim/              # installable Python package
     activation_dynamics.py # mjDYN_MUSCLE activation and deactivation time-constant transforms
     joint_mechanics.py # passive joint damping, stiffness and range-of-motion copy transforms
     hill_muscle.py    # portable Hill-type muscle curves (NumPy/torch) and joint-torque MjSpec compiler
-  authoring/          # compiled anatomy, selected instance edits, native archive validation and CLI
+  authoring/          # compiled anatomy, selected instance edits, native archive validation
 tests/
   test_sims.py                     # smoke: loads static XML models
   test_build_registry.py           # BuildStrategy enum, MODEL_REGISTRY completeness
