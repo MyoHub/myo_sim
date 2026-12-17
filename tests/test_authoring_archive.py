@@ -14,15 +14,15 @@ import pytest
 from authoring_support import _assert_source_unchanged, _edit, _elbow_model, _fusion_spec, _patch, _source_state
 
 import myo_sim
-from myo_sim.authoring import apply_model_patch, joint_sweep, model_fingerprint
+from myo_sim.authoring import apply_model_patch, export_model, joint_sweep, model_fingerprint
 from myo_sim.authoring.archive import save_model_archive
 from myo_sim.authoring.interchange import _inertia
 
 
-def _curves(model: mujoco.MjModel) -> tuple[np.ndarray, np.ndarray]:
+def _curves(model: mujoco.MjModel, samples: int = 21) -> tuple[np.ndarray, np.ndarray]:
     data = mujoco.MjData(model)
     lengths, moments = [], []
-    for pose in joint_sweep(model, "r_elbow_flex", 21):
+    for pose in joint_sweep(model, "r_elbow_flex", samples):
         data.qpos[:] = pose
         mujoco.mj_forward(model, data)
         dense = np.zeros((model.nu, model.nv))
@@ -217,6 +217,47 @@ def test_elbow_native_archive_preserves_edited_anatomy(elbow: tuple[mujoco.MjSpe
     np.testing.assert_allclose(_curves(loaded)[0], new_length, atol=1e-12)
     np.testing.assert_allclose(_curves(loaded)[1], new_moment, atol=1e-12)
     _assert_source_unchanged(spec, before)
+
+
+def test_wrap_path_edit_round_trip_reloads_identical_model(tmp_path: Path) -> None:
+    """An editor's export, patch, archive and reload cycle keeps a wrap-path edit."""
+    spec = myo_sim.load_spec("myoelbow")
+    source = spec.copy().compile()
+    document = export_model(source, tmp_path / "source.json", source_model="myoelbow")
+    # TRIlong-P4 is the via point before the elbow wrap cylinder; TRIlong also wraps the humeral head.
+    site = source.site("TRIlong-P4")
+    patch = dict(
+        schema=document["patch_schema"],
+        fingerprint=document["fingerprint"],
+        mujoco_version=document["mujoco_version"],
+        sites=[dict(name=site.name, pos=(site.pos + [0.002, 0.0, 0.0]).tolist())],
+        inertias=[],
+    )
+    edited_spec = apply_model_patch(spec, patch)
+    edited = edited_spec.compile()
+    loaded = mujoco.MjSpec.from_zip(save_model_archive(edited_spec, tmp_path / "edited.zip")).compile()
+
+    # Every compiled array survives the archive. Only the asset path table is respelled.
+    for field in dir(edited):
+        before = getattr(edited, field)
+        if field.startswith("_") or field == "mesh_pathadr" or not isinstance(before, np.ndarray):
+            continue
+        after = getattr(loaded, field)
+        if before.dtype.kind == "f":
+            np.testing.assert_allclose(after, before, rtol=1e-5, atol=1e-6, err_msg=field)
+        else:
+            np.testing.assert_array_equal(after, before, err_msg=field)
+
+    # A fine sweep across both wraps shows the same native path, with no jump after reload.
+    old_length, _ = _curves(source, 201)
+    new_length, new_moment = _curves(edited, 201)
+    loaded_length, loaded_moment = _curves(loaded, 201)
+    np.testing.assert_allclose(loaded_length, new_length, rtol=1e-5, atol=1e-6)
+    np.testing.assert_allclose(loaded_moment, new_moment, rtol=1e-5, atol=1e-5)
+    selected = edited.actuator("TRIlong").id
+    assert np.max(np.abs(new_length[:, selected] - old_length[:, selected])) > 1e-4
+    others = np.arange(edited.nu) != selected
+    np.testing.assert_array_equal(new_length[:, others], old_length[:, others])
 
 
 def test_archive_refuses_static_fusion_without_changing_source(tmp_path: Path) -> None:

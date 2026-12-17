@@ -2,6 +2,10 @@
 
 Append-only maintenance log, most recent first.
 
+## 2026-12-17 - Authoring API without the command line
+Changed: myo_sim/authoring/, tests/test_authoring_files.py, tests/test_authoring_archive.py, README.md, docs/wiki/authoring.md, docs/wiki/repository-map.md, docs/wiki/log.md, CHANGELOG.md
+Why: review of #168. The editor-facing command line belongs with the MyoSuite authoring prototype, so the package keeps the Python API and its tests. A round-trip test edits a via point next to a wrap cylinder, saves a native archive and requires an identical compiled model and identical native lengths and moment arms after reload.
+
 ## 2026-11-23 - OpenSim comparison: mass, inertia and axis-mapping tests from MyoSuite #564
 Changed: tests/test_opensim_pose_comparison.py, docs/wiki/testing-guide.md, docs/wiki/log.md
 Why: MyoSuite #564 checked per-body mass and inertia ratios against OpenSim (including the preserved-mass cases), the affine inertia rule (probe and MyoLeg bodies) and the root and torso axis mapping; the comparison tests here did not.
