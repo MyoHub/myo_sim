@@ -14,6 +14,9 @@ Why: before MuJoCo 3.11, reading `MjsWrap.target` on a copied spec dereferenced 
 ## 2026-11-23 — Add dependency-safe joint and tendon deletion for MjSpec
 Changed: myo_sim/build/spec_edit.py, tests/test_spec_edit.py, docs/wiki/build-and-composition.md, docs/wiki/repository-map.md, docs/wiki/testing-guide.md, CHANGELOG.md, docs/wiki/log.md
 Why: downstream environments (MyoSuite arm-reach, table-tennis, MuscleMimic finger removal) each carried their own copy of this deletion code; one tested implementation avoids dangling tendons, equalities, actuators and sensors after `spec.delete(joint)`.
+## 2026-12-15 XML export across Windows drives
+Changed: myo_sim/build/compose.py, tests/test_build_registry.py
+Why: MuJoCo needs absolute mesh and texture directories when the output and model assets are on different drives.
 
 ## 2026-11-23 - OpenSim comparison: mass, inertia and axis-mapping tests from MyoSuite #564
 Changed: tests/test_opensim_pose_comparison.py, docs/wiki/testing-guide.md, docs/wiki/log.md
