@@ -2,6 +2,10 @@
 
 Append-only maintenance log, most recent first.
 
+## 2026-12-18 Mirrored arm and hand default classes
+Changed: myo_sim/build/utils.py, tests/test_build_utils.py, tests/test_build_registry.py, CHANGELOG.md, docs/wiki/build-and-composition.md
+Why: Bilateral models emitted duplicate default classes when both sides used the same local names.
+
 ## 2026-11-23 - OpenSim comparison: mass, inertia and axis-mapping tests from MyoSuite #564
 Changed: tests/test_opensim_pose_comparison.py, docs/wiki/testing-guide.md, docs/wiki/log.md
 Why: MyoSuite #564 checked per-body mass and inertia ratios against OpenSim (including the preserved-mass cases), the affine inertia rule (probe and MyoLeg bodies) and the root and torso axis mapping; the comparison tests here did not.

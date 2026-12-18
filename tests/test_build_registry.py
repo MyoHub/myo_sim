@@ -301,7 +301,6 @@ def test_generated_xml_preserves_unnamed_elements_in_frames(tmp_path: Path) -> N
 
 
 def test_mirrored_arm_specs_define_unique_default_classes() -> None:
-    mujoco_major = int(mujoco.__version__.split(".", 1)[0])
     for model_name in ("myoarms", "myohands", "myotorso_arms", "myofullbody"):
         spec = myo_sim.load_spec(model_name)
         model = spec.compile()
@@ -310,11 +309,5 @@ def test_mirrored_arm_specs_define_unique_default_classes() -> None:
         named_classes = [element.get("class") for element in root.iter("default") if element.get("class") is not None]
         assert len(named_classes) == len(set(named_classes)), model_name
         assert "myoarm_l" in named_classes, model_name
-        if mujoco_major >= 4:
-            reloaded = mujoco.MjSpec.from_string(xml)
-        else:
-            compose.unwrap_nested_classless_defaults(root)
-            compose.dedupe_default_element_children(root)
-            compose.apply_compiled_inertia_precision(root, model)
-            reloaded = mujoco.MjSpec.from_string(ET.tostring(root, encoding="unicode"))
+        reloaded = mujoco.MjSpec.from_string(compose.sanitize_spec_xml(xml, model=model))
         assert reloaded.compile().nu == model.nu

@@ -163,7 +163,7 @@ Use this for right-arm and legs, where the component files are already right-sid
 
 ### `build_mirrored_child_xml(...)`
 
-Same as `build_child_xml_from_components` but applies `mirror_element()` to every element before appending. Use this to produce the left-arm XML from the right-arm source files. All name references, positions, axes, and quaternions are transformed according to the provided `MirrorRules`.
+Same as `build_child_xml_from_components` but applies `mirror_element()` to every element before appending. Use this to produce the left-arm XML from the right-arm source files. The builder mirrors the names of default classes defined by the child and updates its `class` and `childclass` references. For example, the left arm uses `myoarm_l`. The `main` class and names in `common_names` stay shared. All name references, positions, axes, and quaternions are transformed according to the provided `MirrorRules`.
 
 ### `MirrorRules`
 
