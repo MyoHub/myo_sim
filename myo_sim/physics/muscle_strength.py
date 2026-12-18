@@ -9,8 +9,7 @@ are. :func:`calibrate_muscle_strength` fits a strength factor per muscle so that
 the model's maximal joint torques match measured maximal voluntary torques (e.g.
 from a dynamometer), and :func:`scale_muscle_strength` applies the factors to a
 compiled model (or :func:`scale_muscle_strength_spec` to an editable spec),
-optionally to selected muscles only. :func:`max_joint_torque` predicts the net
-maximal torque of one joint, with optional activation caps (fatigue).
+optionally to selected muscles only.
 """
 
 from __future__ import annotations
@@ -258,61 +257,6 @@ def max_torque_terms(model: mujoco.MjModel, measurement: MaxTorqueMeasurement) -
     mujoco.mju_sparse2dense(moment, data.actuator_moment, data.moment_rownnz, data.moment_rowadr, data.moment_colind)
     arm = moment @ e  # generalized force along the trial direction per unit actuator force
     return arm * (forces[1] - forces[0]), arm * forces[0], float(e @ data.qfrc_passive)
-
-
-def max_joint_torque(
-    model: mujoco.MjModel,
-    qpos: np.ndarray,
-    joint: str,
-    direction: float = 1.0,
-    *,
-    max_activation: np.ndarray | None = None,
-) -> tuple[float, tuple[str, ...]]:
-    """Predict isometric net MVC, optionally with fatigued activation caps.
-
-    Args:
-        model: Compiled model, unchanged.
-        qpos: Probe posture ``(nq,)`` [rad/m, quaternions for ball/free joints];
-            coupled joints are projected onto their polynomials.
-        joint: Independent hinge/slide joint about which torque is measured.
-        direction: ``+1`` or ``-1`` along the joint coordinate.
-        max_activation: ``(nu,)`` muscle activation caps in [0, 1]; e.g. ``1-MF``.
-            Non-muscle entries are ignored. Passive forces are not capped.
-
-    Returns:
-        Signed torque [N m for hinges, N for slides] and the agonist actuator
-        names (muscles whose active torque has the sign of ``direction``). The
-        torque includes passive muscle and joint forces; it excludes gravity
-        and external loads.
-
-    Raises:
-        ValueError: If ``qpos``, ``joint``, ``direction`` or ``max_activation``
-            are invalid, ``joint`` is a dependent or locked joint equality
-            joint, or the model cannot support :func:`max_torque_terms` (force
-            clamps, multi-state actuators, gravity compensation, restricted
-            stateless muscle controls).
-    """
-    if direction not in (-1.0, 1.0):
-        raise ValueError("direction must be +1 or -1")
-    q = np.array(qpos, dtype=np.float64)
-    if q.shape != (model.nq,) or not np.all(np.isfinite(q)):
-        raise ValueError(f"qpos must contain {model.nq} finite positions")
-    couplings = JointCouplings.from_model(model)
-    project_joint_couplings(couplings, q)
-    jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, joint)
-    if jid < 0 or int(model.jnt_type[jid]) not in (int(mujoco.mjtJoint.mjJNT_HINGE), int(mujoco.mjtJoint.mjJNT_SLIDE)):
-        raise ValueError(f"{joint!r} must be a hinge or slide joint of the model")
-    address = model.jnt_qposadr[jid]
-    if address in couplings.dep_qpos or address in couplings.locked_qpos:
-        raise ValueError("MVC joint must be independent of the joint equalities")
-    active, passive, springs = max_torque_terms(model, MaxTorqueMeasurement(joint, q, torque=1.0))
-    ids = np.flatnonzero(_muscles(model))
-    cap = np.ones(model.nu) if max_activation is None else np.asarray(max_activation, dtype=np.float64)
-    if cap.shape != (model.nu,) or not np.all(np.isfinite(cap[ids]) & (cap[ids] >= 0) & (cap[ids] <= 1)):
-        raise ValueError("max_activation must have shape (nu,) and muscle caps in [0,1]")
-    agonists = ids[direction * active[ids] > 0]
-    torque = passive.sum() + springs + active[agonists] @ cap[agonists]
-    return float(torque), tuple(model.actuator(int(i)).name for i in agonists)
 
 
 def _bvls(a: np.ndarray, b: np.ndarray, lo: float, hi: float) -> np.ndarray:
