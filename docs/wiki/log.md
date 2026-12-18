@@ -2,6 +2,10 @@
 
 Append-only maintenance log, most recent first.
 
+## 2026-12-18 Mirrored arm and hand default classes
+Changed: myo_sim/build/utils.py, tests/test_build_utils.py, tests/test_build_registry.py, CHANGELOG.md, docs/wiki/build-and-composition.md
+Why: Bilateral models emitted duplicate default classes when both sides used the same local names.
+
 ## 2026-12-15 Retain independent equalities during unnamed deletions
 
 Changed: myo_sim/build/spec_edit.py, tests/test_spec_edit.py, docs/wiki/build-and-composition.md
