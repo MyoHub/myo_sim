@@ -1,6 +1,7 @@
 import xml.etree.ElementTree as ET
 from dataclasses import fields
 from pathlib import Path
+from unittest.mock import patch
 
 import mujoco
 import numpy as np
@@ -119,6 +120,17 @@ def test_generate_xml_files_writes_base_model_outputs(tmp_path, monkeypatch):
         assert source.startswith(f'<mujoco model="{model_name}">')
         assert '<compiler meshdir="' in source
         assert 'texturedir="' in source
+
+
+def test_generated_xml_supports_assets_on_another_drive(tmp_path: Path) -> None:
+    spec = compose.build_spec("myoarm_r")
+    output = tmp_path / "arm.xml"
+    with patch("os.path.relpath", side_effect=ValueError("paths on different drives")):
+        compose.write_spec_xml(spec, output)
+
+    compiler = ET.parse(output).getroot().find("compiler")
+    assert compiler.get("meshdir") == compiler.get("texturedir") == compose.ROOT.as_posix()
+    assert mujoco.MjModel.from_xml_path(str(output)).nmesh > 0
 
 
 def test_sanitize_spec_xml_unwraps_nested_classless_defaults():
