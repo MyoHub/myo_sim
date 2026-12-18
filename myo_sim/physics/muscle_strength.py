@@ -52,11 +52,12 @@ def _selected_muscles(model: mujoco.MjModel, muscles: Sequence[str] | None) -> n
         return mask
     if isinstance(muscles, str):
         raise ValueError("muscles must be a sequence of actuator names, not a string")
-    ids = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, name) for name in muscles]
-    if len(set(ids)) != len(ids) or any(i < 0 or not mask[i] for i in ids):
-        raise ValueError("muscles must name distinct muscle actuators")
     selected = np.zeros(model.nu, dtype=bool)
-    selected[ids] = True
+    for name in muscles:
+        i = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, name)
+        if i < 0 or not mask[i] or selected[i] or model.actuator(i).name != name:
+            raise ValueError("muscles must name distinct muscle actuators")
+        selected[i] = True
     return selected
 
 
@@ -66,7 +67,7 @@ def _scaled_forces(
     selected = _selected_muscles(model, muscles)
     passive = selected & (model.actuator_biastype == mujoco.mjtBias.mjBIAS_MUSCLE)
     f = np.broadcast_to(np.asarray(factors, dtype=np.float64), (model.nu,))
-    checked = np.atleast_1d(factors).astype(np.float64) if np.ndim(factors) == 0 else f[selected]
+    checked = f[selected]
     if not np.all(np.isfinite(checked) & (checked > 0)):
         raise ValueError("Strength factors must be positive and finite")
     with np.errstate(over="ignore", invalid="ignore"):

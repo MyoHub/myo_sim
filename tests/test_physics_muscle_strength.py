@@ -447,7 +447,7 @@ def test_selected_scaling_matches_between_model_and_spec_and_validates_only_sele
         scale_muscle_strength(scaled, factors, muscles=["automatic"])
 
 
-@pytest.mark.parametrize("muscles", [["missing"], ["explicit", "explicit"], ["motor"], "explicit"])
+@pytest.mark.parametrize("muscles", [["missing"], ["explicit\x00typo"], ["explicit", "explicit"], ["motor"], "explicit"])
 def test_invalid_muscle_selection_is_transactional(muscles: list[str] | str) -> None:
     spec = _spec()
     model = spec.copy().compile()
