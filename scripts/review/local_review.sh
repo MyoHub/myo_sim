@@ -57,7 +57,10 @@ tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT
 if ((!fix)); then
   # The documented setup (`uv run pre-commit install`) puts pre-commit in the project environment, not on PATH.
   precommit="$(command -v pre-commit || true)"
-  [[ -z "$precommit" && -x "$root/.venv/bin/pre-commit" ]] && precommit="$root/.venv/bin/pre-commit"
+  # Windows venvs put it in Scripts/ as an .exe.
+  for candidate in "$root/.venv/bin/pre-commit" "$root/.venv/Scripts/pre-commit.exe"; do
+    [[ -z "$precommit" && -x "$candidate" ]] && precommit="$candidate"
+  done
   if [[ -n "$precommit" ]]; then
     if "$precommit" run --hook-stage pre-commit --from-ref "$mb" --to-ref "$head" >"$tmp" 2>&1; then
       record precommit pass -
