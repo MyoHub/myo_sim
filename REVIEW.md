@@ -32,6 +32,8 @@ consumer side; keep the two in step.
 
 - Tests, lint and this review run locally through pre-commit (`pre-commit install` installs the pre-push review). State
   in the PR what ran and what did not.
+- The agent review is optional and advisory. It is skipped when no agent CLI is installed or with `MYO_REVIEW=0`, and it
+  never blocks a push unless the author sets `MYO_REVIEW=strict`. A pull request without it is reviewed by people as usual.
 - Documentation (`docs/**`, `*.md`) may auto-merge, except `REVIEW.md`, `AGENTS.md`, `CLAUDE.md` and files under `.claude/`, `.agents/`,
   `.github/` and `scripts/review/`, which take an approval like code. Everything else needs one approval from a person other than the one
   who opened the pull request.
