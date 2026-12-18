@@ -17,10 +17,14 @@ consumer side; keep the two in step.
   the physics/plugin primitives that act on the model.
 - MyoSuite owns measurement and source adapters, scientific analysis, experiment and subject-fitting workflows, task
   configuration, rewards, observations, training and CPU/mjlab wiring. A pull request here must not bring that logic into the
-  library, even as a convenience helper.
+  library, even as a convenience helper. Method-specific trainers and networks stay in MyoSuite's top-level
+  `training/<method>/`, outside its installable package.
+- Export reusable public APIs that do not import MyoSuite, its environments or its trainers.
 - Before adding a helper, class or solver, search this repository and MyoSuite for an existing one. When MyoSuite already
   carries a model transform that belongs here, move it (with a MyoSuite PR that switches to the new API behind a version gate)
   instead of writing a second implementation.
+- A MyoSuite consumer links the prerequisite `myo_sim` PR and requires a released version that provides the API. It does not
+  copy the algorithm or hide a duplicate behind a fallback.
 - Prefer the smallest compatible change: reuse composition and physics primitives and public APIs, remove superseded code,
   and keep public names, XML file names and serialized assets compatible or document the migration.
 
