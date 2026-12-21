@@ -2,6 +2,11 @@
 
 Append-only maintenance log, most recent first.
 
+## 2026-12-21 Portable relative asset paths in XML exports
+
+Changed: myo_sim/build/compose.py, tests/test_build_registry.py, docs/wiki/build-and-composition.md
+Why: Windows relative asset paths used backslashes, which are not path separators on POSIX.
+
 ## 2026-12-15 Retain independent equalities during unnamed deletions
 
 Changed: myo_sim/build/spec_edit.py, tests/test_spec_edit.py, docs/wiki/build-and-composition.md

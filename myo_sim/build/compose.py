@@ -912,7 +912,7 @@ def write_spec_xml(spec: mujoco.MjSpec, output_path: Path) -> None:
                 temporary_names[tag].add(name)
     model = export.compile()
     try:
-        asset_dir = os.path.relpath(ROOT, output_path.parent)
+        asset_dir = Path(os.path.relpath(ROOT, output_path.parent)).as_posix()
     except ValueError:
         # Windows cannot form a relative path between drives.
         asset_dir = ROOT.as_posix()
