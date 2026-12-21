@@ -212,6 +212,8 @@ Thin wrappers around `spec.body(name)` / `spec.site(name)` that raise a clear `V
 
 `myo_sim.build.spec_edit` removes named dependencies during model edits. Apply the edits before adding keyframes. Existing keyframes can retain stale position, velocity, activation and control vectors when dimensions change. Rebuild them for the final joint and actuator order. `delete_tendon` removes the tendon, the actuators on it (and their sensors), tendon equalities naming it and its sensors. `delete_joint` removes the joint, the fixed tendons that use it (via `delete_tendon`), joint equalities naming it, joint and jointinparent actuators on it (and their sensors) and its sensors. `immobilize_subtree` deletes every joint of a body and its descendants and returns the joint names in traversal order; sites, geoms and bodies stay. `spec.delete(joint)` alone leaves dangling references that fail at compile time.
 
+Hand pruning uses `delete_actuator` and `delete_tendon` to remove unused controls and their sensors before compiling the preview pose. It bakes the pose with the original proximal joints in place, then uses `delete_joint` to remove them and their dependents. When it applies side suffixes, it updates references in sensors, joint and tendon equalities, and actuator transmissions. Use side-suffixed joint names in retained fixed tendon routes before pruning. MuJoCo exposes those wrap targets as read-only.
+
 ## Contact Injection Pattern
 
 Contacts are stored in separate XML files under `myo_sim/models/contacts/`:

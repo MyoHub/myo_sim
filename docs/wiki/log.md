@@ -2,6 +2,11 @@
 
 Append-only maintenance log, most recent first.
 
+## 2026-12-21 Share dependency cleanup when pruning hands
+
+Changed: myo_sim/build/hand.py, myo_sim/build/spec_edit.py, tests/test_spec_edit.py, docs/wiki/build-and-composition.md
+Why: Pruning could leave sensors and equalities pointing to removed elements or names that changed when adding side suffixes.
+
 ## 2026-12-15 Retain independent equalities during unnamed deletions
 
 Changed: myo_sim/build/spec_edit.py, tests/test_spec_edit.py, docs/wiki/build-and-composition.md

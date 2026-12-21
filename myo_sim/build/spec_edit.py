@@ -5,9 +5,11 @@ from __future__ import annotations
 import mujoco
 
 
-def _delete_actuator(spec: mujoco.MjSpec, actuator: mujoco.MjsActuator) -> None:
+def delete_actuator(spec: mujoco.MjSpec, actuator: mujoco.MjsActuator) -> None:
+    """Delete *actuator* and sensors that measure it."""
+    name = actuator.name
     for sensor in list(spec.sensors):
-        if sensor.objtype == mujoco.mjtObj.mjOBJ_ACTUATOR and sensor.objname == actuator.name:
+        if name and sensor.objtype == mujoco.mjtObj.mjOBJ_ACTUATOR and sensor.objname == name:
             spec.delete(sensor)
     spec.delete(actuator)
 
@@ -22,7 +24,7 @@ def delete_tendon(spec: mujoco.MjSpec, tendon: mujoco.MjsTendon) -> None:
     name = tendon.name
     for a in list(spec.actuators):
         if name and a.trntype == mujoco.mjtTrn.mjTRN_TENDON and a.target == name:
-            _delete_actuator(spec, a)
+            delete_actuator(spec, a)
     for e in list(spec.equalities):
         if name and e.type == mujoco.mjtEq.mjEQ_TENDON and name in (e.name1, e.name2):
             spec.delete(e)
@@ -52,7 +54,7 @@ def delete_joint(spec: mujoco.MjSpec, joint: mujoco.MjsJoint) -> None:
             spec.delete(e)
     for a in list(spec.actuators):
         if name and a.trntype in (mujoco.mjtTrn.mjTRN_JOINT, mujoco.mjtTrn.mjTRN_JOINTINPARENT) and a.target == name:
-            _delete_actuator(spec, a)
+            delete_actuator(spec, a)
     for s in list(spec.sensors):
         if name and s.objtype == mujoco.mjtObj.mjOBJ_JOINT and s.objname == name:
             spec.delete(s)

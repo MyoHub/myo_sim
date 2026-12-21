@@ -5,6 +5,11 @@ from __future__ import annotations
 import mujoco
 import numpy as np
 
+if __package__:
+    from .spec_edit import delete_actuator, delete_joint, delete_tendon
+else:
+    from spec_edit import delete_actuator, delete_joint, delete_tendon
+
 HAND_PREVIEW_JOINT_POSE = {
     "elv_angle_r": 1.57,
     "shoulder_elv_r": 1.57,
@@ -197,42 +202,66 @@ def fix_up_welded_phantom_inertia(spec: object, side: str) -> None:
             body.inertia = [PHANTOM_SCAFFOLD_INERTIA_FLOOR] * 3
 
 
+def _suffix_hand_names(spec: mujoco.MjSpec, side: str) -> None:
+    joint_names = {j.name: add_side_suffix(j.name, side) for j in spec.joints if j.name}
+    tendon_names = {t.name: add_side_suffix(t.name, side) for t in spec.tendons if t.name}
+    actuator_names = {a.name: add_side_suffix(a.name, side) for a in spec.actuators if a.name}
+    sensor_names = {
+        mujoco.mjtObj.mjOBJ_JOINT: joint_names,
+        mujoco.mjtObj.mjOBJ_TENDON: tendon_names,
+        mujoco.mjtObj.mjOBJ_ACTUATOR: actuator_names,
+    }
+    equality_names = {mujoco.mjtEq.mjEQ_JOINT: joint_names, mujoco.mjtEq.mjEQ_TENDON: tendon_names}
+    transmission_names = {
+        mujoco.mjtTrn.mjTRN_JOINT: joint_names,
+        mujoco.mjtTrn.mjTRN_JOINTINPARENT: joint_names,
+        mujoco.mjtTrn.mjTRN_TENDON: tendon_names,
+    }
+
+    for sensor in spec.sensors:
+        if names := sensor_names.get(sensor.objtype):
+            sensor.objname = names.get(sensor.objname, sensor.objname)
+        if names := sensor_names.get(sensor.reftype):
+            sensor.refname = names.get(sensor.refname, sensor.refname)
+    for equality in spec.equalities:
+        if names := equality_names.get(equality.type):
+            equality.name1 = names.get(equality.name1, equality.name1)
+            equality.name2 = names.get(equality.name2, equality.name2)
+    for actuator in spec.actuators:
+        if names := transmission_names.get(actuator.trntype):
+            actuator.target = names.get(actuator.target, actuator.target)
+        actuator.name = add_side_suffix(actuator.name, side)
+    for tendon in spec.tendons:
+        tendon.name = add_side_suffix(tendon.name, side)
+    for joint in spec.joints:
+        joint.name = add_side_suffix(joint.name, side)
+
+
 def prune_arm_spec_to_hand(spec: object, side: str) -> None:
     """Remove proximal arm dynamics from an arm spec, leaving wrist/hand controls."""
     removed_joints = {side_name(name, side) for name in RIGHT_HAND_REMOVED_JOINTS}
 
     for actuator in list(spec.actuators):
         if base_actuator_name(actuator.name, side) not in RIGHT_HAND_ACTUATORS:
-            spec.delete(actuator)
+            delete_actuator(spec, actuator)
 
-    tendon_name_map = {actuator.target: add_side_suffix(actuator.target, side) for actuator in spec.actuators}
+    retained_tendons = {actuator.target for actuator in spec.actuators if actuator.trntype == mujoco.mjtTrn.mjTRN_TENDON}
     for tendon in list(spec.tendons):
-        if tendon.name not in tendon_name_map:
-            spec.delete(tendon)
-        else:
-            tendon.name = tendon_name_map[tendon.name]
+        if tendon.name not in retained_tendons:
+            delete_tendon(spec, tendon)
 
     wrapped_geom_names = tendon_wrap_geom_names(spec)
     for geom in list(spec.geoms):
         if geom.group == 3 and geom.name not in wrapped_geom_names:
             spec.delete(geom)
 
-    for actuator in spec.actuators:
-        actuator.target = tendon_name_map[actuator.target]
-        actuator.name = add_side_suffix(actuator.name, side)
-
+    # Bake the arm pose while the original names and proximal joints are still present.
     bake_hand_preview_pose(spec, side)
 
-    for equality in list(spec.equalities):
-        if equality.name1 in removed_joints or equality.name2 in removed_joints:
-            spec.delete(equality)
-
-    for joint_name in removed_joints:
-        joint = spec.joint(joint_name)
-        if joint is not None:
-            spec.delete(joint)
+    for joint in list(spec.joints):
+        if joint.name in removed_joints:
+            delete_joint(spec, joint)
 
     fix_up_welded_phantom_inertia(spec, side)
 
-    for joint in spec.joints:
-        joint.name = add_side_suffix(joint.name, side)
+    _suffix_hand_names(spec, side)
