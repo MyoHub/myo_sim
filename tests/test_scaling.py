@@ -22,9 +22,19 @@ from pathlib import Path
 import mujoco
 import numpy as np
 import pytest
+from scipy.optimize import least_squares
+from scipy.spatial.transform import Rotation
 
 import myo_sim
-from myo_sim import check_scaled_model, fit_length_ranges, model_digest, scale_report, scale_spec, segment_factors
+from myo_sim import (
+    check_scaled_model,
+    fit_length_ranges,
+    inherited_scales,
+    model_digest,
+    scale_report,
+    scale_spec,
+    segment_factors,
+)
 from myo_sim.opensim_scales import (
     _COMPOSED_SEGMENTS,
     _STANDALONE_LEG_SEGMENTS,
@@ -41,6 +51,7 @@ from myo_sim.scaling import (
     _rot,
     _same_paths,
     _tendon_paths,
+    _tendon_states,
     assemble_qpos,
     matched_poses,
 )
@@ -245,12 +256,12 @@ def test_resolved_orientations_match_the_compiler(name: str) -> None:
     for body in spec.bodies[1:]:
         if body.name:
             quat = np.zeros(4)
-            mujoco.mju_mat2Quat(quat, (_frame_rot(spec, body.frame) @ _rot(_quat(spec, body))).ravel())
+            mujoco.mju_mat2Quat(quat, (_frame_rot(body.frame) @ _rot(_quat(body))).ravel())
             assert same(quat, model.body(body.name).quat), body.name
     for i, site in enumerate(spec.sites):
         if np.isnan(site.fromto[0]):
             quat = np.zeros(4)
-            mujoco.mju_mat2Quat(quat, (_frame_rot(spec, site.frame) @ _rot(_quat(spec, site))).ravel())
+            mujoco.mju_mat2Quat(quat, (_frame_rot(site.frame) @ _rot(_quat(site))).ravel())
             assert same(quat, model.site_quat[i]), site.name
 
 
@@ -297,6 +308,23 @@ def test_one_factor_is_an_exact_similarity(name: str, s: float) -> None:
         np.testing.assert_allclose(scaled_data.efc_pos[equality], 0.0, atol=1e-9)
 
 
+def test_matched_poses_sample_limited_ball_joints_inside_their_cone() -> None:
+    spec = mujoco.MjSpec.from_string("""<mujoco><compiler angle="radian"/><worldbody>
+      <body name="arm"><joint name="shoulder" type="ball" range="0 1.4"/><geom size=".1"/></body>
+      <body name="extra"><joint type="ball" range="0 .4"/><geom size=".1"/></body>
+      <body name="unlimited"><joint type="ball"/><geom size=".1"/></body>
+    </worldbody></mujoco>""")
+    ref = spec.copy().compile()
+    q, paired = matched_poses(ref, scale_spec(spec, {"arm": 1.1}).compile(), n=64, seed=4)
+    np.testing.assert_array_equal(q, paired)
+    np.testing.assert_array_equal(q[:, 8:], np.tile(ref.qpos0[8:], (64, 1)))
+    for start, limit in ((0, 1.4), (4, 0.4)):
+        quat = q[:, start : start + 4]
+        np.testing.assert_allclose(np.linalg.norm(quat, axis=1), 1.0, atol=1e-14)
+        angle = 2 * np.arccos(np.abs(quat[:, 0]))
+        assert 0 < np.ptp(angle) <= 0.8 * limit and np.max(angle) <= 0.8 * limit + 1e-12
+
+
 def test_passive_forces_of_a_similarity() -> None:
     """Spring tendons keep their force, moment-arm springs and muscles grow their torque with ``s``."""
     s = 1.2
@@ -327,6 +355,45 @@ def test_a_ties_slope_stays_when_only_part_of_its_path_scales() -> None:
     assemble_qpos(scaled, data, q)
     mujoco.mj_forward(scaled, data)
     np.testing.assert_allclose(data.efc_pos[data.efc_type == mujoco.mjtConstraint.mjCNSTR_EQUALITY], 0.0, atol=1e-12)
+
+
+@pytest.mark.parametrize("ties", [1, 3])
+def test_tendon_ties_drive_joint_followers_in_the_assembled_pose(ties: int) -> None:
+    bodies = "".join(f'<body><joint name="j{i}" type="slide" ref=".01"/><geom size=".01"/></body>' for i in range(ties + 2))
+    tendons = "".join(f'<fixed name="t{i}"><joint joint="j{i}" coef="2"/></fixed>' for i in range(ties + 1))
+    equalities = "".join(f'<tendon tendon1="t{i}" tendon2="t{i - 1}"/>' for i in range(ties, 0, -1))
+    spec = mujoco.MjSpec.from_string(f"""<mujoco><worldbody><body name="parent">{bodies}</body></worldbody>
+      <tendon>{tendons}</tendon><equality>
+        <joint joint1="j{ties + 1}" joint2="j{ties}" polycoef="0 0.5 0 0 0"/>
+        {equalities}
+      </equality></mujoco>""")
+    for factor in (1.0, 1.2):
+        model = scale_spec(spec, {"parent": factor}).compile()
+        data = mujoco.MjData(model)
+        pose = model.qpos0.copy()
+        pose[0] += 0.04 * factor
+        q = assemble_qpos(model, data, pose)
+        np.testing.assert_allclose(q, np.array([0.05] * (ties + 1) + [0.03]) * factor, atol=1e-14)
+        np.testing.assert_allclose(data.ten_length, 0.1 * factor, atol=1e-14)
+        mujoco.mj_forward(model, data)
+        equality = data.efc_type == mujoco.mjtConstraint.mjCNSTR_EQUALITY
+        assert equality.sum() == ties + 1
+        np.testing.assert_allclose(data.efc_pos[equality], 0.0, atol=1e-14)
+
+
+def test_inconsistent_tendon_and_joint_cycle_is_refused() -> None:
+    model = mujoco.MjModel.from_xml_string("""<mujoco><worldbody>
+      <body><joint name="a" type="slide"/><geom size=".01"/></body>
+      <body><joint name="b" type="slide"/><geom size=".01"/></body>
+    </worldbody><tendon>
+      <fixed name="ta"><joint joint="a" coef="1"/></fixed>
+      <fixed name="tb"><joint joint="b" coef="1"/></fixed>
+    </tendon><equality>
+      <joint joint1="a" joint2="b" polycoef=".01 1 0 0 0"/>
+      <tendon tendon1="tb" tendon2="ta"/>
+    </equality></mujoco>""")
+    with pytest.raises(ValueError, match="Could not assemble"):
+        assemble_qpos(model, mujoco.MjData(model))
 
 
 def test_slide_joints_couplings_and_keyframes_scale_with_the_parent() -> None:
@@ -379,6 +446,25 @@ def test_sphere_radius_uses_opensim_mean_independent_of_orientation(euler: str) 
       <geom name="sphere" type="sphere" size="0.1" euler="{euler}"/></body></worldbody></mujoco>""")
     factors = np.array([2.0, 1.0, 0.8])
     np.testing.assert_allclose(scale_spec(spec, {"body": factors}).compile().geom("sphere").size[0], 0.1 * factors.mean())
+
+
+@pytest.mark.parametrize("kind", ["box", "ellipsoid"])
+@pytest.mark.parametrize("element", ["geom", "site"])
+@pytest.mark.parametrize("end", ["0 0 .6", ".1 .2 .6"])
+def test_fromto_primitive_preserves_both_transverse_scales(kind: str, element: str, end: str) -> None:
+    spec = mujoco.MjSpec.from_string(f"""<mujoco><worldbody><body name="segment"><joint/><geom size=".01"/>
+      <frame pos=".1 -.2 .3" euler="0 0 90">
+        <{element} name="shape" type="{kind}" fromto="0 0 0 {end}" size=".1"/>
+      </frame>
+    </body></worldbody></mujoco>""")
+    ref = spec.compile()
+    factors = np.array([1.2, 0.8, 1.1])
+    scaled = scale_spec(spec, {"segment": factors}).compile()
+    old, new = getattr(ref, element)("shape"), getattr(scaled, element)("shape")
+    axes = factors[:, None] * _rot(old.quat)
+    np.testing.assert_allclose(new.size, old.size * np.linalg.norm(axes, axis=0), atol=1e-12)
+    np.testing.assert_allclose(new.pos, old.pos * factors, atol=1e-12)
+    np.testing.assert_allclose(new.size[2] * _rot(new.quat)[:, 2], old.size[2] * axes[:, 2], atol=1e-12)
 
 
 @pytest.mark.parametrize("kind", ["cylinder", "capsule"])
@@ -502,6 +588,9 @@ def test_a_recreated_mesh_keeps_its_authored_fields() -> None:
     mesh.maxhullvert = 6
     mesh.info = "authored mesh provenance"
     fields = ("file", "content_type", "refpos", "refquat", "inertia", "smoothnormal", "maxhullvert", "uservert", "usernormal")
+    if hasattr(mesh, "needhull"):  # MuJoCo 4.2
+        mesh.needhull = True
+        fields += ("needhull",)
     fields += ("userface", "usertexcoord", "userfacenormal", "userfacetexcoord", "material", "info")
     before = {name: np.array(getattr(mesh, name), copy=True) for name in fields}
     spec.compile()
@@ -561,10 +650,6 @@ def test_an_attached_spec_scales_with_its_own_compiler(tmp_path: Path) -> None:
     xml = ATTACHED_XML.format(meshdir=tmp_path.as_posix())
     factors = {"b": (2.0, 1.0, 0.5)}
     scene = _in_scene(mujoco.MjSpec.from_string(xml))
-    if not hasattr(scene.body("b"), "compiler"):  # MuJoCo < 3.6 hides it: refuse rather than misread
-        with pytest.raises(NotImplementedError, match="compiled orientation"):
-            scale_spec(scene, factors)
-        return
     alone = scale_spec(mujoco.MjSpec.from_string(xml), factors).compile()
     scaled = scale_spec(scene, factors).compile()
     for attr in ("geom_size", "geom_pos", "geom_quat", "site_pos", "mesh_vert", "body_mass", "body_inertia"):
@@ -573,8 +658,6 @@ def test_an_attached_spec_scales_with_its_own_compiler(tmp_path: Path) -> None:
 
 def test_opensim_factors_land_on_the_same_axes_in_a_scene(tmp_path: Path) -> None:
     spec = _in_scene(_myolegs())
-    if not hasattr(spec.body("pelvis"), "compiler"):
-        pytest.skip("MuJoCo < 3.6 refuses an attached spec with its own angle unit")
     path = _scale_set(tmp_path / "scales.xml", {"pelvis": (1.1, 1.2, 1.3), "femur_r": (1.04, 1.08, 1.02)})
     factors = scale_report(spec, path).factors
     np.testing.assert_array_equal(factors["pelvis"], [1.1, 1.2, 1.3])
@@ -587,8 +670,6 @@ def test_an_attached_spec_taking_inertia_from_geoms_is_refused() -> None:
         mujoco.MjSpec.from_string("""<mujoco><compiler inertiafromgeom="true"/><worldbody><body name="a">
         <inertial pos="0 0 0" mass="5" diaginertia="1 1 1"/><geom size=".1" mass="1"/></body></worldbody></mujoco>""")
     )
-    if not hasattr(scene.body("a"), "compiler"):
-        pytest.skip("MuJoCo < 3.6 does not expose an attached spec's compiler")
     with pytest.raises(NotImplementedError, match="inertiafromgeom"):
         scale_spec(scene, {"a": 2})
 
@@ -637,20 +718,47 @@ def test_rectus_femoris_length_ratio_is_measured_with_the_knee_assembled() -> No
     np.testing.assert_allclose(scaled_data.actuator_length[muscle] / data.actuator_length[muscle], 1.0794, atol=5e-5)
 
 
+def test_sampled_tendons_keep_the_selected_order() -> None:
+    """The fallback must match each sampled length to its original tendon and path."""
+    model = mujoco.MjSpec.from_string(DIGIT_XML).compile()
+    poses, _ = matched_poses(model, model, 3, seed=0)
+    ids = [model.tendon(name).id for name in ("ligament", "flexor")]
+    lengths, paths = _tendon_states(model, poses, ids)
+    data = mujoco.MjData(model)
+    assert lengths.shape == (len(poses), len(ids))
+    for pose, row, sampled in zip(poses, lengths, paths, strict=True):
+        data.qpos[:] = pose
+        mujoco.mj_forward(model, data)
+        np.testing.assert_array_equal(row, data.ten_length[ids])
+        full = _tendon_paths(model, data)
+        assert len(sampled) == len(ids)
+        for path, tendon in zip(sampled, ids, strict=True):
+            np.testing.assert_array_equal(path.objects, full[tendon].objects)
+            np.testing.assert_array_equal(path.sides, full[tendon].sides)
+
+
 def test_a_wrap_that_changes_its_path_does_not_set_the_length_ratio() -> None:
-    """A 1 % wider pelvis sends glmax3 the long way around its wrap in the default pose."""
-    spec = _myolegs()
-    ref = spec.copy().compile()
-    factors = {"pelvis": (1.01, 1.0, 1.0)}
-    model = scale_spec(spec, factors).compile()
+    """In qpos0 scaling sends one tendon the long way round its sphere: t3 under MuJoCo 3's side rule, t4 under MuJoCo 4's."""
+    spec = mujoco.MjSpec.from_string("""<mujoco><compiler angle="radian"/><worldbody>
+        <geom name="w3" type="sphere" size=".05"/><site name="side3" pos=".1 0 0"/><site name="a3" pos="-.15 .08 0"/>
+        <geom name="w4" type="sphere" size=".05" pos=".35 .079 0"/><site name="side4" pos=".45 .079 0"/>
+        <site name="a4" pos=".35 -.071 0"/>
+        <body name="p" pos=".15 0 0"><geom size=".01"/>
+        <body name="c" pos="0 .075 0"><joint axis="0 0 1" range="-.8 .8"/><geom size=".01"/><site name="b" pos=".05 0 0"/>
+        </body></body></worldbody>
+        <tendon><spatial name="t3"><site site="a3"/><geom geom="w3" sidesite="side3"/><site site="b"/></spatial>
+        <spatial name="t4"><site site="a4"/><geom geom="w4" sidesite="side4"/><site site="b"/></spatial></tendon>
+        <actuator><muscle tendon="t3" lengthrange="0.28 0.36"/><muscle tendon="t4" lengthrange="0.15 0.25"/></actuator></mujoco>""")
+    factors = {"p": (1.0, 1.1, 1.0)}
+    ref, model = spec.copy().compile(), scale_spec(spec, factors).compile()
     data, scaled_data = mujoco.MjData(ref), mujoco.MjData(model)
     assemble_qpos(ref, data)
     assemble_qpos(model, scaled_data)
-    tendon = ref.tendon("glmax3_r_tendon").id
-    assert scaled_data.ten_length[tendon] / data.ten_length[tendon] > 1.5
-    muscle = ref.actuator("glmax3_r").id
-    np.testing.assert_allclose(model.actuator_lengthrange[muscle] / ref.actuator_lengthrange[muscle], 1.0, atol=0.02)
-    assert any("glmax3_r_tendon" in item for item in scale_report(spec, factors).skipped)
+    (flipped,) = np.flatnonzero(scaled_data.ten_wrapnum != data.ten_wrapnum)
+    assert scaled_data.ten_length[flipped] > 1.2 * data.ten_length[flipped]
+    np.testing.assert_allclose(model.actuator_lengthrange / ref.actuator_lengthrange, 1.0, atol=0.03)
+    (note,) = scale_report(spec, factors).skipped
+    assert note.startswith(f"tendon {ref.tendon(flipped).name}: ") and "median" in note
 
 
 WRAP_XML = """<mujoco><worldbody><geom name="wrap" type="{kind}" size=".05 .2"/>
@@ -834,6 +942,35 @@ def test_alignfree_scales_like_the_unaligned_body(iquat: str, aligned: dict, sca
     state, expected = _world_state(model), _world_state(scale_spec(twin, scales, total_mass=total_mass).compile())
     for key in expected:
         np.testing.assert_allclose(state[key], expected[key], atol=1e-9, err_msg=key)
+
+
+BOUNDED_XML = """<mujoco><compiler boundmass=".95" boundinertia=".05"/><worldbody><body name="segment"><joint/>
+    <inertial pos=".01 .02 .03" euler="20 10 30" mass="1" diaginertia=".05 .06 .07"/></body></worldbody></mujoco>"""
+
+
+@pytest.mark.parametrize("attached", [False, True])
+def test_report_identifies_active_compiler_floors(attached: bool) -> None:
+    spec = mujoco.MjSpec.from_string(BOUNDED_XML)
+    if attached:
+        spec = _in_scene(spec)
+    factors = {"segment": (1.1, 0.8, 0.9)}
+    report = scale_report(spec, factors)
+    scaled = scale_spec(spec, factors).compile()
+    assert scaled.body_mass[1] == 0.95 and scaled.body_inertia[1].min() == 0.05
+    assert any("segment" in item and "boundmass" in item for item in report.skipped)
+    assert any("segment" in item and "boundinertia" in item for item in report.skipped)
+    assert not scale_report(spec, {"segment": 1.1}).skipped
+
+
+def test_total_mass_checks_the_compiled_subject_after_normalization() -> None:
+    spec = _in_scene(mujoco.MjSpec.from_string(BOUNDED_XML))
+    spec.worldbody.add_body(name="prop").add_geom(size=[0.1, 0, 0], mass=3)
+    with pytest.raises(ValueError, match="total_mass.*boundmass"):
+        scale_spec(spec, {"segment": 1}, total_mass=0.75)
+    # Normalization can lift a scaled body above its floor. Scenery stays separate.
+    model = scale_spec(spec, {"segment": 0.95}, total_mass=2).compile()
+    np.testing.assert_allclose(model.body("segment").mass, 2)
+    np.testing.assert_allclose(model.body("prop").mass, 3)
 
 
 def test_inertia_from_geoms_cannot_overrule_the_scaled_inertia() -> None:
@@ -1261,6 +1398,35 @@ def test_read_opensim_scales(tmp_path: Path) -> None:
     np.testing.assert_allclose(read_opensim_scales(scaled)["femur_r"], [1.05] * 3)
 
 
+def _opensim_document(path: Path, content: str) -> Path:
+    path.write_text(f"<OpenSimDocument Version='40000'>{content}</OpenSimDocument>")
+    return path
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "<ScaleTool><ModelScaler><ScaleSet><objects/></ScaleSet></ModelScaler></ScaleTool>",  # the tool's setup file
+        "<Model><BodySet><objects><Body name='femur_r'/></objects></BodySet></Model>",
+    ],
+)
+def test_an_opensim_file_without_factors_is_refused(content: str, tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="no scale factors"):
+        read_opensim_scales(_opensim_document(tmp_path / "file.xml", content))
+
+
+def test_an_opensim_file_of_another_model_is_refused(tmp_path: Path) -> None:
+    path = _scale_set(tmp_path / "scales.xml", {"Femur_R": (1.1, 1.1, 1.1)})
+    with pytest.raises(ValueError, match="Femur_R"):
+        scale_report(_myolegs(), path)
+
+
+def test_a_scale_set_may_apply_nothing(tmp_path: Path) -> None:
+    scale = "<Scale><scales>1.1 1.1 1.1</scales><segment>femur_r</segment><apply>false</apply></Scale>"
+    path = _opensim_document(tmp_path / "file.xml", f"<ScaleSet><objects>{scale}</objects></ScaleSet>")
+    assert read_opensim_scales(path) == {}
+
+
 def test_a_body_cannot_start_two_segments() -> None:
     segments = {"a": (("thigh",), (0, 1, 2)), "b": (("thigh",), (0, 1, 2))}
     with pytest.raises(ValueError, match="more than one segment"):
@@ -1322,6 +1488,21 @@ def test_points_recover_known_factors_with_noise_free_data(seed: int) -> None:
     points = rng.uniform(-0.1, 0.1, (8, 3))
     factors = rng.uniform(0.7, 1.4, 3)
     np.testing.assert_allclose(_fit_points("b", points, _measured(points, factors)), factors, rtol=1e-8)
+
+
+def test_noisy_points_give_the_least_squares_factors() -> None:
+    """SciPy minimizes the same distances, with the best rotation of every candidate from ``align_vectors``."""
+    rng = np.random.default_rng(0)
+    points = rng.uniform(-0.1, 0.1, (8, 3))
+    measured = _measured(points, np.array([0.8, 1.2, 1.0])) + rng.normal(scale=0.005, size=points.shape)
+    local, target = points - points.mean(axis=0), measured - measured.mean(axis=0)
+
+    def error(factors: np.ndarray) -> np.ndarray:
+        rotation, _ = Rotation.align_vectors(target, local * factors)
+        return (rotation.apply(local * factors) - target).ravel()
+
+    best = least_squares(error, np.ones(3), xtol=1e-15, ftol=1e-15, gtol=1e-15).x
+    np.testing.assert_allclose(_fit_points("b", points, measured), best, rtol=1e-6)
 
 
 def test_point_and_factor_entries_mix() -> None:
@@ -1404,10 +1585,17 @@ FEMUR_TIBIA = {
 }
 
 
-def test_refit_improves_the_normalised_length_match() -> None:
+@pytest.mark.parametrize(
+    ("scales", "total_mass"),
+    [
+        ({"femur_r": 1.12, "femur_l": 1.12, "tibia_r": 0.95, "tibia_l": 0.95}, None),
+        ({"femur_r": 1.08, "tibia_r": (1.0, 0.96, 1.0)}, 72.0),  # the example of docs/wiki/model-scaling.md
+    ],
+)
+def test_refit_improves_the_normalised_length_match(scales: dict[str, object], total_mass: float | None) -> None:
     spec = _myolegs()
     reference = spec.copy().compile()
-    scaled = scale_spec(spec, {"femur_r": 1.12, "femur_l": 1.12, "tibia_r": 0.95, "tibia_l": 0.95})
+    scaled = scale_spec(spec, scales, total_mass=total_mass)
     before = check_scaled_model(scaled.copy().compile(), reference)["operating_range"]
     refitted, r2 = fit_length_ranges(scaled, reference)
     after = check_scaled_model(refitted.compile(), reference)["operating_range"]
@@ -1580,3 +1768,60 @@ def test_read_opensim_scales_reads_the_opensim3_visible_object(tmp_path: Path) -
         "<scale_factors>1.05 1.1 1.02</scale_factors></VisibleObject></Body></objects></BodySet></Model></OpenSimDocument>"
     )
     np.testing.assert_allclose(read_opensim_scales(path)["femur_r"], [1.05, 1.1, 1.02])
+
+
+def test_slide_joint_muscle_scales_lengthrange_at_zero_qpos0() -> None:
+    spec = mujoco.MjSpec.from_string("""<mujoco><worldbody>
+        <body name="rail"><geom size=".05" mass="1"/>
+          <body name="slider" pos="0 0 -.2">
+            <joint name="slide_j" type="slide" axis="0 0 1" limited="true" range="-.1 .1"/>
+            <geom size=".04" mass="1"/>
+          </body>
+        </body></worldbody>
+        <actuator><muscle name="m" joint="slide_j" lengthrange="-.1 .1"/></actuator></mujoco>""")
+    ref = spec.copy().compile()
+    scaled = scale_spec(spec, {"rail": 1.25}).compile()
+    np.testing.assert_allclose(scaled.actuator_lengthrange[0], [-0.125, 0.125])
+    assert check_scaled_model(scaled, ref, n=40, steps=10)["operating_range"].passed
+
+
+@pytest.mark.skipif(mujoco.mj_version() < 3017000, reason="MuJoCo 3.16 does not resolve the mesh paths of attached specs")
+def test_a_mesh_found_through_a_relative_meshdir_scales(tmp_path: Path) -> None:
+    """The resized mesh belongs to the scene, so it needs the path that the attached spec's meshdir resolved to."""
+    (tmp_path / "meshes").mkdir()
+    (tmp_path / "meshes" / "tetra.obj").write_text(TETRA_OBJ)
+    (tmp_path / "part.xml").write_text(ATTACHED_XML.format(meshdir="meshes"))
+    scene = _in_scene(mujoco.MjSpec.from_file(str(tmp_path / "part.xml")))
+    ref, scaled = scene.copy().compile(), scale_spec(scene, {"b": 2.0}).compile()
+    np.testing.assert_allclose(scaled.mesh_vert, 2.0 * ref.mesh_vert, rtol=1e-5)
+
+
+@pytest.mark.skipif(mujoco.mj_version() < 3017000, reason="MuJoCo 3.16 does not resolve the mesh paths of attached specs")
+def test_an_attached_subspec_scales_and_keeps_posix_paths() -> None:
+    parent = mujoco.MjSpec()
+    child = myo_sim.load_spec("myoelbow")
+    parent.attach(child, prefix="e_", suffix="", frame=parent.worldbody.add_frame())
+    scales = {b.name: 1.1 for b in parent.bodies[1:] if b.name}
+    scaled_spec = scale_spec(parent, scales)
+    for mesh in scaled_spec.meshes:
+        assert "\\" not in mesh.file
+    scaled = scaled_spec.compile()
+    assert scaled.nmesh == parent.copy().compile().nmesh
+
+    unnamed = mujoco.MjSpec.from_string("""<mujoco><worldbody>
+        <body name="root"><geom size=".05"/><body><geom size=".03"/><body name="leaf"><geom size=".02"/></body></body></body>
+        </worldbody></mujoco>""")
+    assert inherited_scales(unnamed, {"root": 1.2}) == {"root": 1.2, "leaf": 1.2}
+    with pytest.raises(KeyError):
+        scale_spec(unnamed, {"": 1.2})
+
+
+def test_boolean_factors_and_total_mass_are_rejected() -> None:
+    with pytest.raises(ValueError, match="boolean"):
+        scale_spec(_leg(), {"thigh": True})
+    with pytest.raises(ValueError, match="finite and positive"):
+        scale_spec(_leg(), {"thigh": 1.1}, total_mass=True)
+    with pytest.raises(ValueError, match="boolean"):
+        segment_factors("y", True, 1.0)
+    with pytest.raises(ValueError, match="boolean"):
+        segment_factors("y", 1.0, False)

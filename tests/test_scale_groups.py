@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import mujoco
+import numpy as np
 import pytest
 
 import myo_sim
@@ -63,6 +64,40 @@ def test_inheritance_uses_the_nearest_listed_ancestor() -> None:
     out = inherited_scales(spec, {"root": 1.1, "arm_l": 0.9})
     assert out == {"root": 1.1, "arm_l": 0.9, "hand_l": 0.9, "arm_r": 1.1, "head": 1.1}
     assert "table" not in out
+
+
+def test_inherited_vector_follows_the_ancestor_axes() -> None:
+    spec = mujoco.MjSpec.from_string("""
+    <mujoco>
+      <worldbody><body name="pelvis">
+        <frame euler="0 0 45"><body name="link">
+          <body name="leg" euler="0 0 45">
+            <site name="end" pos=".1 0 0"/>
+            <body name="foot" euler="0 0 90"><body name="toe" euler="0 0 90"/></body>
+          </body>
+        </body></frame>
+      </body></worldbody>
+    </mujoco>""")
+    factors = inherited_scales(spec, {"pelvis": (1.2, 0.8, 1), "foot": (0.9, 1.1, 1)})
+    # Compose both rotations before projecting out the shear of the intermediate link.
+    np.testing.assert_allclose(factors["leg"], [0.8, 1.2, 1.0])
+    np.testing.assert_allclose(factors["toe"], [1.1, 0.9, 1.0])
+    model = scale_spec(spec, factors).compile()
+    np.testing.assert_allclose(model.site("end").pos, [0.08, 0, 0], atol=1e-12)
+
+
+def test_inheriting_from_a_body_the_model_does_not_have_is_refused() -> None:
+    spec = mujoco.MjSpec.from_string(TREE_XML)
+    with pytest.raises(KeyError, match="arm_left"):
+        inherited_scales(spec, {"root": 1.1, "arm_left": 0.9})
+
+
+def test_a_listed_body_beside_the_free_tree_keeps_its_factor() -> None:
+    drawer = '<body name="drawer"><geom type="box" size=".05 .05 .05"/></body></body>'
+    spec = mujoco.MjSpec.from_string(TREE_XML.replace("</body>", drawer, 1))
+    person = inherited_scales(spec, {"root": 1.1})
+    assert inherited_scales(spec, {"root": 1.1, "table": 2.0}) == person | {"table": 2.0, "drawer": 2.0}
+    assert inherited_scales(spec, {"root": 1.1, "drawer": 2.0}) == person | {"drawer": 2.0}
 
 
 def test_unlisted_free_root_defaults_to_one() -> None:
