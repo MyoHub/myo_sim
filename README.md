@@ -80,15 +80,15 @@ print(f"Full body — joints: {model.njnt}, muscles: {model.nu}")
 ```
 
 ```python
-# Scale a model to known factors (OpenSim Scale Tool rules); returns a new spec
+# Scale a whole model by one factor (OpenSim Scale Tool rules); returns a new spec
 import myo_sim
 from myo_sim import scale_spec
 
 spec = myo_sim.load_spec("myolegs")
-model = scale_spec(spec, {"femur_r": 1.08, "tibia_r": (1.0, 0.96, 1.0)}, total_mass=72.0).compile()
+model = scale_spec(spec, {b.name: 1.05 for b in spec.bodies[1:]}).compile()
 ```
 
-See [model scaling](docs/wiki/model-scaling.md) for the rules, an operating-curve refit of the muscles, checks of a scaled model, OpenSim scale files and the comparison with OpenSim.
+Different factors per segment are experimental. See [model scaling](docs/wiki/model-scaling.md) for the rules, an operating-curve refit of the muscles, checks of a scaled model, OpenSim scale files and the comparison with OpenSim.
 
 ## Development
 

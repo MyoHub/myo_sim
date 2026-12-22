@@ -4,6 +4,8 @@ Scale a model to known factors, with the rules of OpenSim's Scale Tool (Delp et 
 
 Scaling rules and parts of this module are adapted from MyoSuite PR #525 by Mark Colley (M-Colley), Apache-2.0 ([MyoHub/myosuite#525](https://github.com/MyoHub/myosuite/pull/525)). The OpenSim comparison follows MyoSuite PR #564, by the same author.
 
+**Uniform scaling is the supported use.** One factor for the whole body keeps every muscle's normalised length and is exact on all shipped models. Different factors per segment or axis are experimental: they move muscle paths and can reverse moment arms, on `myofullbody` more often than on `myolegs`. Refit such a model with `fit_length_ranges` and check it with `check_scaled_model` before you use it. No scaled model has been validated against a measured person.
+
 ## API
 
 ```python
@@ -12,6 +14,8 @@ from myo_sim import check_scaled_model, fit_length_ranges, scale_report, scale_s
 
 spec = myo_sim.load_spec("myofullbody")
 
+scaled = scale_spec(spec, {b.name: 1.05 for b in spec.bodies[1:]})         # the whole body by one factor
+# experimental: factors per segment
 scaled = scale_spec(spec, {"femur_r": 1.08, "tibia_r": (1.0, 0.96, 1.0)})  # one factor, or three along the body's axes
 scaled = scale_spec(spec, {"femur_r": segment_factors("y", long=1.12, trans=0.98)})
 scaled = scale_spec(spec, "subject_scale.xml", total_mass=72.0)             # OpenSim ScaleSet or scaled .osim
@@ -19,7 +23,7 @@ scaled = scale_spec(spec, {"femur_r": (model_points, measured_points)})     # po
 model = scaled.compile()
 
 report = scale_report(spec, scales)                # what would be approximated or skipped
-refitted, r2 = fit_length_ranges(scaled, spec.copy().compile())   # optional operating-curve refit, R² per muscle
+refitted, r2 = fit_length_ranges(scaled, spec.copy().compile())   # operating-curve refit for unequal factors, R² per muscle
 checks = check_scaled_model(model, spec.copy().compile())         # checks.passed, checks["operating_range"], ...
 ```
 
@@ -43,10 +47,10 @@ Each body has factors `(sx, sy, sz)` along its own axes, the convention of OpenS
 - **Slide joints.** Translations, ranges, `ref`, `springref`, keyframe values and speeds scale with the parent's factor along the joint axis. Polynomial joint couplings `y1 = sum c_k y2^k` become `a c_k / b^k`. Stiffness and damping divide by the factor, so the same relative motion gives the same force.
 - **Muscles.** Optimal fibre and tendon slack length follow the muscle-tendon length in the default pose: `qpos0` with every joint coupling and slide tie assembled, as OpenSim assembles it. MuJoCo derives both from `lengthrange`, which takes the ratio. Peak force is kept, automatic peak forces included.
 - **Spatial tendons.** Range, margin and spring lengths take the tendon's own length ratio. Stiffness and damping divide by it, so a ligament keeps its force at the same strain.
-- **Fixed tendons.** A slide coordinate scales with its joint. A hinge coefficient below 0.2 is taken as a moment arm in metres. `MjSpec` cannot edit the coefficients of a fixed tendon, so the spring's stiffness and damping take the moment arm's factor (the mean factor across the hinge axis in the joint's body): the tendon's length stays in joint coordinates and its joint torque grows with the moment arm. A larger coefficient is a plain joint angle; such a spring keeps its torque and is listed in the report.
+- **Fixed tendons.** A slide coordinate scales with its joint. A hinge coefficient below 0.2 is taken as a moment arm in metres. `MjSpec` cannot edit the coefficients of a fixed tendon, so the spring's stiffness and damping take the moment arm's factor (the mean factor across the hinge axis in the joint's body): the tendon's length stays in joint coordinates and its joint torque grows with the moment arm. A larger coefficient is a plain joint angle; such a spring keeps its torque and is listed in the report. A muscle on such a tendon with moment arms on hinges only gets the factor through its gear, so its torque grows with the moment arm at the same force.
 - **Tendon equalities.** `L1 = sum c_k L2^k` becomes `a c_k / b^k` for `k != 1`, with `a` and `b` the tendons' ratios. The slope `c_1` is a kinematic ratio and stays: a slide node tied to a tendon follows that tendon's excursion, however much of the tendon was scaled.
 - **Wraps.** A small change of a path can send it the long way around a wrap geom. Two paths are the same if they run over the same objects and pass each wrap geom on the same side: the middle of the arc, seen from the geom's centre, lies on the same side in both. If a path differs from the unscaled one in the default pose, and its length ratio there is more than 10 % from the median over 32 other poses where the paths are the same, the median is used and the report names the tendon. If they differ in every one of those poses, the ratio stays and the report names the tendon too.
-- **Mass.** Mass scales with volume, and inertia by the exact affine transform of the mass distribution. An `alignfree` body scales from its authored inertial frame, and is aligned again when compiled. `total_mass` then rescales the subject's kinematic trees (those holding a body named in `scales`, or else the one articulated tree); scenery and other agents keep their mass.
+- **Mass.** Mass scales with volume, and inertia by the exact affine transform of the mass distribution. An `alignfree` body scales from its authored inertial frame, and is aligned again when compiled. `total_mass` then rescales the subject's kinematic trees (those holding a body named in `scales`, or else the one articulated tree); scenery and other agents keep their mass. A `total_mass` that the compiler's `boundmass` prevents is refused, and the report names bodies whose mass or inertia such a floor raised.
 - **Ground.** A free-floating subject is raised or lowered in `qpos0` and in each keyframe separately, so that its lowest collision point keeps its unscaled height in that pose.
 - **OpenSim files.** A ScaleSet or a scaled `.osim`. The file's Rajagopal segments are mapped onto the composed models (`Full Body` root) or the stand-alone leg (`root`, `torso`). A model takes the segments it has; a body takes the factors of its nearest mapped ancestor. During parsing the factors are converted between the axis conventions of OpenSim (y-up) and of each body, since most bodies kept OpenSim's frames and a few are z-up.
 - **Point correspondences.** `(model_points, measured_points)`: points on the body in its frame and the same points measured in metres in any right-handed frame, NaN rows ignored. Points spanning all three directions (at least four) give three factors by least squares with a nuisance rotation; two points or points on a plane give one factor, the ratio of their spreads. A fit outside 0.5 to 2 is refused, since it usually means millimetres or mismatched points.
@@ -55,7 +59,7 @@ Each body has factors `(sx, sy, sz)` along its own axes, the convention of OpenS
 
 `default_scale_groups(spec, *, bilateral_symmetry=True)` returns the anatomical segments present in a spec (`pelvis`, `sacrum`, `torso`, `clavicle`, `femur`, `tibia`, `talus`, `humerus`, `ulna`, `lunate`) as groups of body names, with `_l`/`_r` bodies in one group when symmetric and one body per group otherwise. Segments a spec lacks are left out (`myolegs` has no arm segments); a spec with none of them gets one group per body, pairing `_l`/`_r`. Use it to fit one factor per group.
 
-`inherited_scales(spec, scales)` gives every body under the free-joint roots (all worldbody children when there is no free joint) the factor of its nearest ancestor in `scales`, or its own; unlisted roots get 1.0. `scale_spec(spec, inherited_scales(spec, factors))` then scales a segment's children with it.
+`inherited_scales(spec, scales)` gives every body under the free-joint roots (all worldbody children when there is no free joint) the factor of its nearest ancestor in `scales`, or its own; unlisted roots get 1.0. Three factors follow the listed body's axes into its rotated children. A body name that is not in the model is refused. `scale_spec(spec, inherited_scales(spec, factors))` then scales a segment's children with it.
 
 ## Operating-curve refit
 
