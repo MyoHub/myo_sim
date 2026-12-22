@@ -1544,3 +1544,39 @@ def test_scaled_model_reloads_from_xml(tmp_path: Path, factor: float) -> None:
     path = tmp_path / "scaled.xml"
     write_spec_xml(scaled, path)
     mujoco.MjModel.from_xml_path(str(path))
+
+
+_OSIM4_BODY = """<OpenSimDocument Version="40000"><Model name="m"><BodySet><objects>
+  <Body name="femur_r">
+    <FrameGeometry name="frame_geometry"><socket_frame>..</socket_frame><scale_factors>0.2 0.2 0.2</scale_factors></FrameGeometry>
+    <attached_geometry>{geometries}</attached_geometry>
+    <mass>9.3</mass>
+  </Body>
+</objects></BodySet></Model></OpenSimDocument>"""
+
+
+def _mesh(name: str, factors: str) -> str:
+    return f"<Mesh name='{name}'><socket_frame>..</socket_frame><scale_factors>{factors}</scale_factors></Mesh>"
+
+
+def test_read_opensim_scales_ignores_the_frame_geometry(tmp_path: Path) -> None:
+    """OpenSim 4 lists the frame axes (scale 0.2) before the attached geometry; only the latter scales the body."""
+    path = tmp_path / "scaled.osim"
+    path.write_text(_OSIM4_BODY.format(geometries=_mesh("a", "1.05 1.1 1.02") + _mesh("b", "1.05 1.10 1.020")))
+    np.testing.assert_allclose(read_opensim_scales(path)["femur_r"], [1.05, 1.1, 1.02])
+
+
+def test_read_opensim_scales_rejects_geometries_that_disagree(tmp_path: Path) -> None:
+    path = tmp_path / "scaled.osim"
+    path.write_text(_OSIM4_BODY.format(geometries=_mesh("a", "1.05 1.1 1.02") + _mesh("b", "1 1 1")))
+    with pytest.raises(ValueError, match="femur_r"):
+        read_opensim_scales(path)
+
+
+def test_read_opensim_scales_reads_the_opensim3_visible_object(tmp_path: Path) -> None:
+    path = tmp_path / "scaled.osim"
+    path.write_text(
+        "<OpenSimDocument Version='30000'><Model name='m'><BodySet><objects><Body name='femur_r'><VisibleObject>"
+        "<scale_factors>1.05 1.1 1.02</scale_factors></VisibleObject></Body></objects></BodySet></Model></OpenSimDocument>"
+    )
+    np.testing.assert_allclose(read_opensim_scales(path)["femur_r"], [1.05, 1.1, 1.02])

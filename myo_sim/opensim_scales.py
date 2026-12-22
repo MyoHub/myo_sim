@@ -117,9 +117,17 @@ def _scale_set(root: ET.Element) -> dict[str, np.ndarray]:
 def _model_scales(root: ET.Element) -> dict[str, np.ndarray]:
     scales = {}
     for body in root.iter("Body"):
-        name, factors = body.get("name"), body.find(".//scale_factors")
-        if name and factors is not None and factors.text:
-            scales[name] = np.array(factors.text.split(), dtype=float)
+        name = body.get("name")
+        if not name:
+            continue
+        # OpenSim 4: the attached geometries; FrameGeometry holds the size of the drawn frame axes (0.2).
+        # OpenSim 3: the body's VisibleObject.
+        found = body.findall("./attached_geometry/*/scale_factors") or body.findall("./VisibleObject/scale_factors")
+        values = {tuple(map(float, f.text.split())) for f in found if f.text and f.text.strip()}
+        if len(values) > 1:
+            raise ValueError(f"Body {name!r} has geometries with different scale factors: {sorted(values)}.")
+        if values:
+            scales[name] = np.array(values.pop())
     return scales
 
 
