@@ -50,6 +50,10 @@ matrix's floor or newest supported release (`>=3.11,<4`). Its version report and
 pytest commands use `uv run --no-sync` so uv does not restore the locked MuJoCo
 version before the checks. Keep that flag on commands after the matrix override.
 
+The `optional-backends` job runs the `test_physics_*` and `test_torch_*` files with
+PyTorch (CPU) and JAX installed. The other jobs skip the tests that need them. No CI
+job has a GPU, so the CUDA cases run only locally.
+
 Run this before opening or updating a PR. It skips the two manual-only tests:
 
 ```bash

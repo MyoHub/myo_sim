@@ -70,3 +70,26 @@ jobs:
 
       - name: Run tests
         run: uv run --no-sync pytest tests/ -x -n auto --ignore=tests/test_equivalence.py -q
+
+  optional-backends:
+    # The other jobs skip every test that needs PyTorch or JAX.
+    runs-on: ubuntu-latest
+    needs: lint
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.13"
+
+      - name: Install package with PyTorch (CPU) and JAX
+        run: |
+          uv sync --dev
+          uv pip install --torch-backend cpu ".[torch,jax]"
+
+      - name: Check that both backends import
+        run: uv run --no-sync python -c "import jax, torch; print('torch', torch.__version__, 'jax', jax.__version__)"
+
+      - name: Run physics tests
+        run: uv run --no-sync pytest tests/test_physics_*.py tests/test_torch_*.py -n auto -q -rs
