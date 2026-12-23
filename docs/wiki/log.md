@@ -2,6 +2,10 @@
 
 Append-only maintenance log, most recent first.
 
+## 2026-12-22 Scaling fixes and the supported use
+Changed: myo_sim/scaling.py, myo_sim/scaling_checks.py, myo_sim/opensim_scales.py, tests/test_scaling*.py, tests/test_scale_groups.py, tests/test_opensim_pose_comparison.py, docs/wiki/model-scaling.md, docs/wiki/testing-guide.md, README.md, CHANGELOG.md
+Why: slide-joint muscles, box and ellipsoid `fromto` shapes, inherited vectors, muscles on fixed hinge tendons, chained tendon ties, relative mesh paths and OpenSim 4 files scaled wrongly or failed, and unknown names or empty files passed without an error. Uniform scaling is documented as the supported use.
+
 ## 2026-12-18 Mirrored arm and hand default classes
 Changed: myo_sim/build/utils.py, tests/test_build_utils.py, tests/test_build_registry.py, CHANGELOG.md, docs/wiki/build-and-composition.md
 Why: Bilateral models emitted duplicate default classes when both sides used the same local names.
