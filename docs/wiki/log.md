@@ -2,6 +2,10 @@
 
 Append-only maintenance log, most recent first.
 
+## 2026-12-23 PyTorch and JAX tests in CI
+Changed: .github/workflows/ci.yml, docs/wiki/testing-guide.md
+Why: no CI job installed PyTorch or JAX, so every test of those backends was skipped.
+
 ## 2026-12-23 Release preparation for 0.3.0
 Changed: CHANGELOG.md, README.md, AGENTS.md, CONTRIBUTING.md, .gitignore, docs/wiki/build-and-composition.md, docs/wiki/repository-map.md, docs/wiki/testing-guide.md
 Why: the changelog missed merged changes, some links were dead or did not work on PyPI, and three statements no longer matched the code.
