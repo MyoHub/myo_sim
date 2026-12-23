@@ -19,7 +19,6 @@ Map of the test suite for agents working in `myo_sim`.
 | `test_wrap_side_sites.py` | `TMAJ`, `LAT2` and `SUP` keep their MuJoCo 3 lengths on every supported MuJoCo | After arm wrap changes or a MuJoCo update |
 | `test_mirror_symmetry.py` | Body positions and joint axes are bilateral reflections across the sagittal plane | After arm chain or mirror rule changes |
 | `test_chest_ownership.py` | `chest_r` in torso chain, not arm chain; no `chest_l` in bilateral models; `chest_r` stays massless and `myofullbody` totals ~84.3 kg | After chain XML changes |
-| `test_mass_convention.py` | `myofullbody` total mass and inertia sanity, only attachment frames massless and the head holds about 6.9 % of body mass | After mass, inertia or head/torso changes |
 | `test_physics_muscle_strength.py` | Active/passive force scaling, selected-muscle scaling, automatic force resolution, spec equivalence, coupled MVC torque probes and bounded strength calibration | After strength-transform or MVC-calibration changes |
 | `test_physics_body_mass.py` | Selected mass modes, native refreshed constants, automatic-force preservation and input ownership | After mass-transform changes |
 | `test_physics_activation_dynamics.py` | `mjDYN_MUSCLE` rise/relaxation time-constant scaling, spec equivalence, ODE trajectory response and input validation | After activation-dynamics changes |
@@ -41,12 +40,12 @@ Map of the test suite for agents working in `myo_sim`.
 | `test_warp_version_warning.py` | `load_spec()` warns once when mujoco-warp < 3.16 is installed and the model has arm or hand tendons; silent otherwise |
 | `test_postures.py` | The posture keyframes: JSON matches its script, couplings hold, only the feet touch at t = 0, joint speeds over 50 ms, muscle lengths, attach and spec editing, with `qpos0` as negative control | After joint, coupling, contact or `compose.py` changes |
 | `test_equivalence.py` | `myofullbody` joint and actuator counts match musclemimic reference spec | Manual only — needs musclemimic reference values |
-| `test_bimanual_muscle_symmetry.py` | Bimanual arm muscle moment arms are symmetric | Manual only |
+| `test_bimanual_muscle_symmetry.py` | Bimanual arm muscle moment arms are symmetric | After arm XML changes; slow, so only CI runs it by default |
 
 ## Fast Gate (Run Before Every PR)
 
 CI installs the locked development environment, then overrides MuJoCo with the
-matrix's floor or newest supported release (`>=3.11,<4`). Its version report and
+matrix's floor or newest supported release (`>=3.11,<4.3`). Its version report and
 pytest commands use `uv run --no-sync` so uv does not restore the locked MuJoCo
 version before the checks. Keep that flag on commands after the matrix override.
 
@@ -54,7 +53,7 @@ The `optional-backends` job runs the `test_physics_*` and `test_torch_*` files w
 PyTorch (CPU) and JAX installed. The other jobs skip the tests that need them. No CI
 job has a GPU, so the CUDA cases run only locally.
 
-Run this before opening or updating a PR. It skips the two manual-only tests:
+Run this before opening or updating a PR. It skips the manual-only `test_equivalence.py` and the slow bimanual symmetry test, which CI runs:
 
 ```bash
 uv run pytest tests/ -x -n auto \
