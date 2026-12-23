@@ -1,7 +1,10 @@
+from importlib import import_module
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
+from myo_sim.build.keyframes import add_posture_keyframes as add_posture_keyframes
+from myo_sim.build.keyframes import list_postures as list_postures
 from myo_sim.fragments import FragmentInfo as FragmentInfo
 from myo_sim.fragments import FragmentRegistry as FragmentRegistry
 
@@ -9,6 +12,15 @@ if TYPE_CHECKING:
     import mujoco
 
     from myo_sim.build.compose import CollisionMode as CollisionMode
+    from myo_sim.scaling import ScaleReport as ScaleReport
+    from myo_sim.scaling import default_scale_groups as default_scale_groups
+    from myo_sim.scaling import inherited_scales as inherited_scales
+    from myo_sim.scaling import model_digest as model_digest
+    from myo_sim.scaling import scale_report as scale_report
+    from myo_sim.scaling import scale_spec as scale_spec
+    from myo_sim.scaling import segment_factors as segment_factors
+    from myo_sim.scaling_checks import check_scaled_model as check_scaled_model
+    from myo_sim.scaling_checks import fit_length_ranges as fit_length_ranges
 
 try:
     __version__ = version("myo-sim")
@@ -65,11 +77,28 @@ def _composed_models() -> frozenset[str]:
     return frozenset(MODEL_REGISTRY) | frozenset(ALIASES)
 
 
+# Public names of the scaling modules, imported on first use so that ``import myo_sim``
+# stays free of a MuJoCo dependency.
+_LAZY_EXPORTS: dict[str, str] = {
+    "ScaleReport": "scaling",
+    "default_scale_groups": "scaling",
+    "inherited_scales": "scaling",
+    "model_digest": "scaling",
+    "scale_report": "scaling",
+    "scale_spec": "scaling",
+    "segment_factors": "scaling",
+    "check_scaled_model": "scaling_checks",
+    "fit_length_ranges": "scaling_checks",
+}
+
+
 def __getattr__(name: str):
     # Preserve the historical ``myo_sim._COMPOSED_MODELS`` attribute while keeping
     # its contents derived from the compose registry instead of a hand-kept copy.
     if name == "_COMPOSED_MODELS":
         return _composed_models()
+    if name in _LAZY_EXPORTS:
+        return getattr(import_module(f"myo_sim.{_LAZY_EXPORTS[name]}"), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -130,7 +159,8 @@ def load(name: str) -> tuple:
 
 
 def load_model(name: str) -> tuple:
-    spec = load_spec(name)
+    """Compile a model by registry name, with its postures as keyframes (see ``list_postures``)."""
+    spec = load_spec(name, build_kwargs={"postures": True} if list_postures(name) else None)
     model = spec.compile()
     return model
 
@@ -150,6 +180,10 @@ def load_spec(
         name: Registry name or legacy alias (e.g. "myotorso_arms", "hand").
         build_kwargs: Passed along to builder function.
                       TODO: Raise error on unused kwarg.
+                      ``{"postures": True}`` adds the posture keyframes that load()
+                      and load_model() include, and ``{"postures": ["standing"]}``
+                      only the named ones. To add them after editing the joints,
+                      call add_posture_keyframes().
         inertia_floor: Optional numerical-conditioning floor for
             auto/mesh-derived body inertia (sets the compiler's
             ``boundinertia``/``boundmass``). None (default, unchanged
@@ -165,6 +199,9 @@ def load_spec(
     import mujoco
 
     from myo_sim.build.compose import ALIASES, build_spec
+    from myo_sim.build.warp_version import warn_if_old_mujoco_warp
+
+    warn_if_old_mujoco_warp(ALIASES.get(name, name))
 
     build_kwargs = build_kwargs or {}
     composed_models = _composed_models()
