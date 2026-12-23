@@ -2,6 +2,10 @@
 
 Append-only maintenance log, most recent first.
 
+## 2026-12-23 Head and trunk mass held for 1.0.0
+Changed: myo_sim/models/head/assets/myohead_rigid_chain.xml, myo_sim/models/torso/assets/myotorso_chain.xml, myo_sim/build/mass.py, tests/test_mass_convention.py, tests/data/opensim_scaling/pose_reference.json, docs/wiki/testing-guide.md, CHANGELOG.md
+Why: 0.3.0 keeps the head and torso masses of 0.2.5. Reverts b027257; revert this commit to bring the change back for 1.0.0.
+
 ## 2026-12-22 Scaling fixes and the supported use
 Changed: myo_sim/scaling.py, myo_sim/scaling_checks.py, myo_sim/opensim_scales.py, tests/test_scaling*.py, tests/test_scale_groups.py, tests/test_opensim_pose_comparison.py, docs/wiki/model-scaling.md, docs/wiki/testing-guide.md, README.md, CHANGELOG.md
 Why: slide-joint muscles, box and ellipsoid `fromto` shapes, inherited vectors, muscles on fixed hinge tendons, chained tendon ties, relative mesh paths and OpenSim 4 files scaled wrongly or failed, and unknown names or empty files passed without an error. Uniform scaling is documented as the supported use.
