@@ -171,6 +171,12 @@ GROUND_XML = """<mujoco><worldbody>
 </keyframe></mujoco>"""
 
 
+mujoco_3_wrap_rule = pytest.mark.skipif(
+    int(mujoco.__version__.split(".")[0]) >= 4,
+    reason="Shows a tendon taking the long way round under MuJoCo 3's side rule; MuJoCo 4 takes the short way.",
+)
+
+
 def _leg() -> mujoco.MjSpec:
     return mujoco.MjSpec.from_string(LEG_XML)
 
@@ -704,6 +710,7 @@ def test_muscles_keep_their_force_in_the_assembled_default_pose(name: str) -> No
     np.testing.assert_allclose(forces[1][keep], forces[0][keep], rtol=1e-9, atol=1e-9)
 
 
+@mujoco_3_wrap_rule
 def test_rectus_femoris_length_ratio_is_measured_with_the_knee_assembled() -> None:
     """The patella of MyoLeg sits 5 cm off its knee coupling at qpos0, which skews the raw ratio."""
     spec = _myolegs()
@@ -816,6 +823,7 @@ def _per_body_factors(spec: mujoco.MjSpec, seed: int) -> dict[str, np.ndarray]:
     return {name: rng.uniform(0.9, 1.1, 3) for name in _names(spec)}
 
 
+@mujoco_3_wrap_rule
 def test_a_median_over_other_paths_does_not_replace_a_smooth_ratio() -> None:
     """The ratio of PECM1 changes smoothly with the factors, and its one pose with the same point count takes another way."""
     spec = _fullbody()
@@ -1605,6 +1613,7 @@ def test_refit_improves_the_normalised_length_match(scales: dict[str, object], t
     assert np.median(list(r2.values())) > 0.99
 
 
+@mujoco_3_wrap_rule
 def test_refit_leaves_a_changed_wrap_path_to_the_check() -> None:
     """glmax3 takes the long way round in most poses here, which a range cannot repair."""
     spec = _myolegs()
@@ -1691,6 +1700,7 @@ def test_one_muscle_off_fails_the_operating_range(shift: float, passes: bool) ->
     assert ("IO5_l" in result.detail) == (not passes)
 
 
+@mujoco_3_wrap_rule
 def test_one_flipped_muscle_fails_the_moment_arm_signs() -> None:
     """glmax3 flips on two of 944 pairs of the full body under PR #564's factors, which a pooled fraction hides."""
     spec = _fullbody()

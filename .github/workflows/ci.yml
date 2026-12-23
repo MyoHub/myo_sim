@@ -59,7 +59,7 @@ jobs:
         # to test both the minimum supported release and the newest one.
         run: |
           if [ "${{ matrix.mujoco-version }}" = "latest" ]; then
-            uv pip install --upgrade "mujoco>=3.11,<4"
+            uv pip install --upgrade "mujoco>=3.11,<4.3"
           else
             uv pip install "mujoco==${{ matrix.mujoco-version }}.0"
           fi
