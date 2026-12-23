@@ -2,6 +2,10 @@
 
 Append-only maintenance log, most recent first.
 
+## 2026-12-23 Release preparation for 0.3.0
+Changed: CHANGELOG.md, README.md, AGENTS.md, CONTRIBUTING.md, .gitignore, docs/wiki/build-and-composition.md, docs/wiki/repository-map.md, docs/wiki/testing-guide.md
+Why: the changelog missed merged changes, some links were dead or did not work on PyPI, and three statements no longer matched the code.
+
 ## 2026-12-23 Head and trunk mass held for 1.0.0
 Changed: myo_sim/models/head/assets/myohead_rigid_chain.xml, myo_sim/models/torso/assets/myotorso_chain.xml, myo_sim/build/mass.py, tests/test_mass_convention.py, tests/data/opensim_scaling/pose_reference.json, docs/wiki/testing-guide.md, CHANGELOG.md
 Why: 0.3.0 keeps the head and torso masses of 0.2.5. Reverts b027257; revert this commit to bring the change back for 1.0.0.

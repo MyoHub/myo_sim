@@ -1,6 +1,6 @@
 # AGENTS.md
 
-`myo_sim` is a packaged library of MuJoCo musculoskeletal XML model definitions used by [MyoSuite](https://github.com/facebookresearch/myoSuite).
+`myo_sim` is a packaged library of MuJoCo musculoskeletal XML model definitions used by [MyoSuite](https://github.com/MyoHub/myosuite).
 
 Read `docs/wiki/index.md` before making any substantial change.
 
