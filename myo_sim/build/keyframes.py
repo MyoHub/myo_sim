@@ -4,8 +4,9 @@
 a posture to start from (see ``docs/wiki/postures.md``). The postures live in
 ``data/postures.json``, written by ``scripts/generate_postures.py``.
 
-Specs stay free of keyframes unless asked for: a keyframe's ``qpos`` has a fixed size,
-so deleting a joint from a spec that holds one makes ``compile()`` fail.
+Specs stay free of keyframes unless asked for: on MuJoCo 3 a keyframe's ``qpos`` has a fixed
+size, so deleting a joint from a spec that holds one makes ``compile()`` fail. MuJoCo 4 keeps
+the keyframe's values by joint name across the edit.
 """
 
 from __future__ import annotations
@@ -49,8 +50,8 @@ def list_postures(model_name: str) -> list[str]:
 def posture_qpos(model: "mujoco.MjModel", entry: dict[str, Any]) -> "np.ndarray":
     """``qpos`` of a table entry on a compiled model, matched by joint name.
 
-    Joints the model does not have are skipped and joints the entry does not list stay
-    at ``qpos0``. The root keeps its x, y and orientation and takes its height from the entry.
+    Scalar values apply to hinge and slide joints. A free joint named ``root`` takes
+    its height from the entry. All other coordinates retain their ``qpos0`` values.
 
     Args:
         model: Compiled model.
@@ -62,12 +63,13 @@ def posture_qpos(model: "mujoco.MjModel", entry: dict[str, Any]) -> "np.ndarray"
     import mujoco
 
     qpos = model.qpos0.copy()
+    scalar_types = (int(mujoco.mjtJoint.mjJNT_HINGE), int(mujoco.mjtJoint.mjJNT_SLIDE))
     for joint_id in range(model.njnt):
         name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, joint_id)
-        if name in entry["joints"]:
+        if name in entry["joints"] and int(model.jnt_type[joint_id]) in scalar_types:
             qpos[model.jnt_qposadr[joint_id]] = entry["joints"][name]
     root_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, ROOT_JOINT)
-    if root_id >= 0:
+    if root_id >= 0 and int(model.jnt_type[root_id]) == int(mujoco.mjtJoint.mjJNT_FREE):
         qpos[model.jnt_qposadr[root_id] + 2] = entry["root_z"]
     return qpos
 
@@ -87,6 +89,7 @@ def add_posture_keyframes(
         spec: Uncompiled spec of the model, optionally edited.
         model_name: Entry of the table to read (registry name or alias).
         postures: Names to add, in this order. None adds all of the model's postures.
+            An empty selection returns without compiling or modifying the spec.
 
     Returns:
         The new keyframes.
@@ -96,6 +99,8 @@ def add_posture_keyframes(
     """
     entries = _model_postures(model_name)
     names = list(entries) if postures is None else list(postures)
+    if not names:
+        return []
     for name in names:
         if name not in entries:
             raise KeyError(f"{model_name!r} has no posture {name!r}. Available: {list(entries)}")

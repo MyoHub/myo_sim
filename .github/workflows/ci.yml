@@ -37,7 +37,7 @@ jobs:
         python-version: ["3.10", "3.13"]
         # Test the minimum supported MuJoCo release (pinned in pyproject.toml)
         # and the newest release so both floor and upstream breakage are caught.
-        mujoco-version: ["3.4", "latest"]
+        mujoco-version: ["3.11", "latest"]
     steps:
       - uses: actions/checkout@v4
 
@@ -59,13 +59,37 @@ jobs:
         # to test both the minimum supported release and the newest one.
         run: |
           if [ "${{ matrix.mujoco-version }}" = "latest" ]; then
-            uv pip install --upgrade mujoco
+            uv pip install --upgrade "mujoco>=3.11,<4.3"
           else
             uv pip install "mujoco==${{ matrix.mujoco-version }}.0"
           fi
 
+      # Keep the matrix override instead of restoring the lockfile's MuJoCo.
       - name: Report versions under test
-        run: uv run python -c "import sys, mujoco; print('python', sys.version); print('mujoco', mujoco.__version__)"
+        run: uv run --no-sync python -c "import sys, mujoco; print('python', sys.version); print('mujoco', mujoco.__version__)"
 
       - name: Run tests
-        run: uv run pytest tests/ -x -n auto --ignore=tests/test_equivalence.py -q
+        run: uv run --no-sync pytest tests/ -x -n auto --ignore=tests/test_equivalence.py -q
+
+  optional-backends:
+    # The other jobs skip every test that needs PyTorch or JAX.
+    runs-on: ubuntu-latest
+    needs: lint
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.13"
+
+      - name: Install package with PyTorch (CPU) and JAX
+        run: |
+          uv sync --dev
+          uv pip install --torch-backend cpu ".[torch,jax]"
+
+      - name: Check that both backends import
+        run: uv run --no-sync python -c "import jax, torch; print('torch', torch.__version__, 'jax', jax.__version__)"
+
+      - name: Run physics tests
+        run: uv run --no-sync pytest tests/test_physics_*.py tests/test_torch_*.py -n auto -q -rs

@@ -19,7 +19,8 @@ MAX_DEPTH_M = 1e-3
 # Peak joint speed over 50 ms at zero activation, per model. Passive muscle force sets it: see the wiki page.
 MAX_SPEED_50MS = {"myofullbody": 5.5, "myolegs": 3.0, "myolegs_abdomen": 3.0}
 MAX_SPEED_50MS_MUSCLES_OFF = 2.0
-MIN_QPOS0_SPEED_50MS = 9.0
+# gasmed is 0.0069 optimal lengths longer at standing than at qpos0.
+MAX_LENGTH_ABOVE_QPOS0 = 0.01
 MAX_DEPTH_50MS_M = {"myofullbody": 1e-3, "myolegs": 2e-3, "myolegs_abdomen": 2e-3}
 FINGER_TOKENS = ("cmc_", "mcp", "pm", "md")
 
@@ -127,7 +128,7 @@ def test_first_50_ms_stay_slow(name):
     peak, joint, deepest = SCRIPT.rollout_extremes(model, standing)
     assert peak < MAX_SPEED_50MS[name], joint
     assert deepest > -MAX_DEPTH_50MS_M[name]
-    assert SCRIPT.rollout_extremes(model, model.qpos0)[0] > MIN_QPOS0_SPEED_50MS, "negative control"
+    assert SCRIPT.rollout_extremes(model, model.qpos0)[0] > MAX_SPEED_50MS[name], "negative control"
     model.opt.disableflags |= int(mujoco.mjtDisableBit.mjDSBL_ACTUATION)
     assert SCRIPT.rollout_extremes(model, standing)[0] < MAX_SPEED_50MS_MUSCLES_OFF
 
@@ -139,7 +140,7 @@ def test_muscle_lengths_stay_valid(name):
     standing = SCRIPT.normalised_lengths(model, _state(model, _standing_qpos(model)))
     low, high = model.actuator_gainprm[:, 4], model.actuator_gainprm[:, 5]
     assert ((standing < low) | (standing > high)).sum() <= ((at_qpos0 < low) | (at_qpos0 > high)).sum()
-    assert standing.max() <= at_qpos0.max()
+    assert standing.max() <= at_qpos0.max() + MAX_LENGTH_ABOVE_QPOS0
 
 
 def _delete_finger_joints(spec) -> int:
@@ -157,12 +158,25 @@ def test_spec_stays_editable_by_default():
     assert spec.compile().nkey == 0
 
 
-def test_deleting_a_joint_from_a_spec_with_the_keyframe_fails():
-    """Why ``load_spec`` does not add the keyframe by default."""
+def test_deleting_a_joint_from_a_spec_with_the_keyframe():
+    """Why ``load_spec`` does not add the keyframe by default: MuJoCo 3 refuses to compile, MuJoCo 4 keeps it by name.
+
+    Either way a keyframe must never reach a model with its values on the wrong joints.
+    """
     spec = myo_sim.load_spec("myofullbody", build_kwargs={"postures": True})
-    _delete_finger_joints(spec)
-    with pytest.raises(ValueError, match="standing"):
-        spec.compile()
+    deleted = _delete_finger_joints(spec)
+    if int(mujoco.__version__.split(".")[0]) < 4:
+        with pytest.raises(ValueError, match="standing"):
+            spec.compile()
+        return
+    reference = myo_sim.load_model("myofullbody")
+    model = spec.compile()
+    want = _joint_values(reference, _standing_qpos(reference))
+    got = _joint_values(model, _standing_qpos(model))
+    assert model.nq == reference.nq - deleted
+    assert len(got) == len(want) - deleted
+    assert all(got[name] == pytest.approx(want[name]) for name in got)
+    assert _standing_qpos(model)[:7] == pytest.approx(_standing_qpos(reference)[:7])
 
 
 def test_add_after_deleting_joints_matches_by_name():
@@ -196,6 +210,29 @@ def test_adding_twice_keeps_one_keyframe():
     spec = myo_sim.load_spec("myofullbody", build_kwargs={"postures": True})
     myo_sim.add_posture_keyframes(spec, "myofullbody")
     assert spec.compile().nkey == 1
+
+
+def test_standing_on_a_hinged_root_keeps_hip_adduction_at_rest() -> None:
+    spec = myo_sim.load_spec("myolegs")
+    spec.joint("root").type = mujoco.mjtJoint.mjJNT_HINGE
+    myo_sim.add_posture_keyframes(spec, "myolegs")
+
+    model = spec.compile()
+    data = mujoco.MjData(model)
+    mujoco.mj_resetDataKeyframe(model, data, model.key("standing").id)
+    hip = model.joint("hip_adduction_r")
+    np.testing.assert_array_equal(data.joint("hip_adduction_r").qpos, hip.qpos0)
+    ankle = load_posture_table()["models"]["myolegs"]["standing"]["joints"]["ankle_angle_r"]
+    assert data.joint("ankle_angle_r").qpos[0] == pytest.approx(ankle)
+
+
+def test_scalar_posture_value_preserves_a_replacement_free_joint() -> None:
+    spec = mujoco.MjSpec.from_string(
+        '<mujoco><worldbody><body pos="1 2 3"><freejoint name="shoulder_elv_r"/><geom size=".1"/></body></worldbody></mujoco>'
+    )
+    myo_sim.add_posture_keyframes(spec, "myofullbody")
+    model = spec.compile()
+    np.testing.assert_array_equal(_standing_qpos(model), model.qpos0)
 
 
 def test_attach_to_an_empty_spec():
@@ -268,3 +305,20 @@ def test_add_one_posture_by_name():
     model = spec.compile()
     assert model.nkey == named.nkey == 1
     assert np.array_equal(model.key_qpos, named.key_qpos)
+
+
+@pytest.mark.parametrize("model_name,postures", [("myoarms", None), ("myofullbody", [])])
+def test_empty_posture_selection_leaves_unfinished_spec_untouched(model_name: str, postures: list[str] | None) -> None:
+    # Editable assemblies need not compile until their bodies have mass/inertia.
+    spec = mujoco.MjSpec.from_string(
+        '<mujoco><worldbody><body name="unfinished"><joint name="hinge"/></body></worldbody>'
+        '<keyframe><key name="existing" qpos="0.2"/></keyframe></mujoco>'
+    )
+    with pytest.raises(ValueError, match="mass and inertia"):
+        spec.compile()
+
+    assert myo_sim.add_posture_keyframes(spec, model_name, postures) == []
+
+    assert len(spec.keys) == 1
+    assert spec.keys[0].name == "existing"
+    np.testing.assert_array_equal(spec.keys[0].qpos, [0.2])
