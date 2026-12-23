@@ -52,3 +52,17 @@ def test_inertia_precision_keeps_native_frames_and_unnamed_body_order(tmp_path: 
     np.testing.assert_array_equal(actual.body_inertia, expected.body_inertia)
     np.testing.assert_allclose(actual.body_ipos, expected.body_ipos, atol=1e-6)
     np.testing.assert_allclose(actual.body_iquat, expected.body_iquat, atol=1e-6)
+
+
+def test_each_body_keeps_its_inertia_when_a_frame_reorders_the_xml(tmp_path: Path) -> None:
+    spec = mujoco.MjSpec()
+    frame = spec.worldbody.add_frame()
+    inertias = {"in_frame": [0.1, 0.11, 0.12], "plain": [0.2, 0.21, 0.22], "late_in_frame": [0.3, 0.31, 0.32]}
+    for name, inertia in inertias.items():
+        parent = spec.worldbody if name == "plain" else frame
+        parent.add_body(name=name, mass=1, inertia=inertia, ipos=[0, 0, 0], explicitinertial=True).add_joint()
+
+    output = tmp_path / "frames.xml"
+    write_spec_xml(spec, output)
+    exported = mujoco.MjModel.from_xml_path(str(output))
+    assert {name: exported.body(name).inertia.tolist() for name in inertias} == inertias

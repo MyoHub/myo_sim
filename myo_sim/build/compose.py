@@ -867,7 +867,14 @@ def apply_compiled_inertia_precision(root: ET.Element, model: mujoco.MjModel) ->
     bodies = list(worldbody.iter("body"))
     if len(bodies) != model.nbody - 1:
         raise ValueError(f"Generated XML has {len(bodies)} bodies, but compiled model has {model.nbody - 1}")
-    for body_id, body in enumerate(bodies, 1):
+    # to_xml() can write a frame's bodies before earlier siblings, so document order is not compiled order.
+    body_type = mujoco.mjtObj.mjOBJ_BODY
+    unnamed_bodies = iter([i for i in range(1, model.nbody) if not mujoco.mj_id2name(model, body_type, i)])
+    for body in bodies:
+        name = body.get("name")
+        body_id = mujoco.mj_name2id(model, body_type, name) if name else next(unnamed_bodies, -1)
+        if body_id < 0:
+            raise ValueError("Generated XML bodies do not match the names of the compiled model")
         inertial = body.find("inertial")
         if inertial is not None:
             inertial.set("diaginertia", " ".join(format(float(value), ".17g") for value in model.body_inertia[body_id]))
