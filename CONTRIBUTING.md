@@ -58,7 +58,7 @@ cd tests && uv run python debug_muscle_torso.py
 
 ## Reporting issues
 
-The issue tracker is at `docs/wiki/issue-tracker.md` and mirrored on GitHub at <https://github.com/MyoHub/myo_sim/issues>.
+Report issues at <https://github.com/MyoHub/myo_sim/issues>.
 
 For biomechanical bugs (wrong moment arm, wrong force, incorrect geometry), include:
 

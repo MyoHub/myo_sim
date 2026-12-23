@@ -41,16 +41,16 @@ Map of the test suite for agents working in `myo_sim`.
 | `test_warp_version_warning.py` | `load_spec()` warns once when mujoco-warp < 3.16 is installed and the model has arm or hand tendons; silent otherwise |
 | `test_postures.py` | The posture keyframes: JSON matches its script, couplings hold, only the feet touch at t = 0, joint speeds over 50 ms, muscle lengths, attach and spec editing, with `qpos0` as negative control | After joint, coupling, contact or `compose.py` changes |
 | `test_equivalence.py` | `myofullbody` joint and actuator counts match musclemimic reference spec | Manual only — needs musclemimic reference values |
-| `test_bimanual_muscle_symmetry.py` | Bimanual arm muscle moment arms are symmetric | Manual only |
+| `test_bimanual_muscle_symmetry.py` | Bimanual arm muscle moment arms are symmetric | After arm XML changes; slow, so only CI runs it by default |
 
 ## Fast Gate (Run Before Every PR)
 
 CI installs the locked development environment, then overrides MuJoCo with the
-matrix's floor or newest supported release (`>=3.11,<4`). Its version report and
+matrix's floor or newest supported release (`>=3.11,<4.3`). Its version report and
 pytest commands use `uv run --no-sync` so uv does not restore the locked MuJoCo
 version before the checks. Keep that flag on commands after the matrix override.
 
-Run this before opening or updating a PR. It skips the two manual-only tests:
+Run this before opening or updating a PR. It skips the manual-only `test_equivalence.py` and the slow bimanual symmetry test, which CI runs:
 
 ```bash
 uv run pytest tests/ -x -n auto \
