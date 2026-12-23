@@ -11,6 +11,7 @@ myo_sim/              # installable Python package
   scaling.py          # scale_spec(), scale_report(), segment_factors(), model_digest()
   opensim_scales.py   # OpenSim scale files, Rajagopal segment maps, axis conversion
   scaling_checks.py   # fit_length_ranges(), check_scaled_model()
+  markersets/         # add_markerset(), list_markersets(), markerset_path()
   models/             # all MJCF content — packaged into wheels
     arm/assets/       # myoarm_r_chain.xml, myoarm_r_muscle.xml, myoarm_r_tendon.xml, myoarm_r_assets.xml
     leg/assets/       # myolegs_chain.xml, myolegs_muscle.xml, myolegs_tendon.xml, myolegs_assets.xml
@@ -19,6 +20,7 @@ myo_sim/              # installable Python package
     meshes/           # shared STL files
     contacts/         # myoarm_contacts.xml, myolegs_contacts.xml, myofullbody_contacts.xml
     scene/            # scene wrapper XMLs for rendering
+    markersets/       # optional motion-capture marker sets, one MJCF overlay each
     textures/         # shared textures
   build/
     compose.py        # MODEL_REGISTRY, BuildStrategy, build_spec(), SPEC_BUILDERS
