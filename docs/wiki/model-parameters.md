@@ -17,6 +17,7 @@ force = peak_force(model)                         # active peak force per actuat
 passive = peak_force(model, model.actuator_biasprm)
 scale_muscle_strength(model, 0.8)                   # compiled model, in place
 scale_muscle_strength_spec(spec, per_actuator)      # spec, in place; returns spec
+scale_muscle_strength(model, 1.3, muscles=["BIClong", "BRA"])   # selected muscles only
 
 trials = [MaxTorqueMeasurement("r_elbow_flex", qpos_90deg, torque=62.0)]
 cal = calibrate_muscle_strength(model, trials, prior=strength_factor_from_body_mass(68.0, 75.2))
@@ -28,7 +29,12 @@ actuators are ignored. Active and native muscle-bias force capacities scale
 together; other gain/bias laws, geometry, activation dynamics and clamps stay
 unchanged. Automatic forces are resolved using MuJoCo's `scale/acc0` rule before
 explicit values are written. The spec variant compiles a copy to preserve the
-caller's editable frames, and validates every factor before changing parameters.
+caller's editable frames, and validates the selected factors before changing parameters.
+
+The keyword-only `muscles` argument accepts a sequence of distinct muscle
+actuator names. Both transforms leave other actuators unchanged, including
+automatic force settings. Unknown, duplicate or non-muscle names raise
+`ValueError` before any parameters change. Omit `muscles` to scale every muscle.
 
 `max_torque_terms` evaluates each actuator's active and passive torque plus the
 joint springs along the joint's coupled motion (via `myo_sim.physics.joint_coupling`)

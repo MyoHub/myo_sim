@@ -19,13 +19,17 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, TypeGuard
 
 import mujoco
 import numpy as np
+from mujoco import minimize
 from numpy.typing import ArrayLike
+
+from myo_sim.physics.joint_coupling import JointCouplings, project_joint_couplings
 
 Scales = Mapping[str, Any] | str | os.PathLike[str]
 
@@ -47,13 +51,15 @@ _SEGMENT_GROUPS = (
 )
 # Fitted factors outside this range usually mean wrong units or correspondences.
 _FIT_BOUNDS = (0.5, 2.0)
-# The point fit stops here: mismatched points can otherwise shrink a factor until it underflows.
+# Bound of the point fit's log factors: mismatched points can otherwise shrink or grow a factor without end.
 _FIT_LOG_LIMIT = float(np.log(100.0))
 # A hinge coefficient of a fixed tendon at or above this size is a plain angle, not a moment arm (in m).
 _ANGLE_COEF = 0.2
 # Poses and relative deviation that tell a wrap's change of path from a muscle's length change.
 _BRANCH_POSES = 32
 _BRANCH_TOL = 0.1
+# Mesh fields that belong to the spec and are not arguments of ``add_mesh``; plugin meshes are refused.
+_MESH_SPEC_FIELDS = {"classname", "compiler", "id", "plugin", "signature"}
 # Geom types whose lowest point root alignment can find.
 _SUPPORTED = {
     int(t)
@@ -76,7 +82,7 @@ class ScaleReport:
         factors: Body name -> factors other than one, in that body's frame.
         approximated_geoms: Geoms whose shape cannot follow the factors exactly, because the
             scaled shape would be sheared or is not of the geom's type.
-        skipped: Items the scaling leaves as they are, each with the reason.
+        skipped: Items left unchanged or limited by compiler floors, each with the reason.
     """
 
     factors: dict[str, np.ndarray] = field(default_factory=dict)
@@ -105,6 +111,7 @@ class _Plan:
     subject: set[str]
     mesh_scales: dict[str, np.ndarray]
     report: ScaleReport
+    ref: mujoco.MjModel | None = None
 
 
 def segment_factors(long_axis: str, long: float, trans: float) -> np.ndarray:
@@ -119,10 +126,12 @@ def segment_factors(long_axis: str, long: float, trans: float) -> np.ndarray:
         The factors ``(sx, sy, sz)``, for use as a value of ``scales`` in :func:`scale_spec`.
 
     Raises:
-        ValueError: If ``long_axis`` is not an axis name.
+        ValueError: If ``long_axis`` is not an axis name, or a factor is a boolean.
     """
     if long_axis not in _AXES:
         raise ValueError(f"long_axis must be one of x, y, z, got {long_axis!r}.")
+    if isinstance(long, (bool, np.bool_)) or isinstance(trans, (bool, np.bool_)):
+        raise ValueError("Scale factors must be numeric, not boolean.")
     factors = np.full(3, float(trans))
     factors[_AXES[long_axis]] = float(long)
     return factors
@@ -168,28 +177,47 @@ def default_scale_groups(spec: mujoco.MjSpec, *, bilateral_symmetry: bool = True
     return tuple(groups)
 
 
-def inherited_scales(spec: mujoco.MjSpec, scales: Mapping[str, float]) -> dict[str, float]:
+def inherited_scales(spec: mujoco.MjSpec, scales: Mapping[str, ArrayLike]) -> dict[str, float | np.ndarray]:
     """Give every body the factor of its nearest ancestor in ``scales``, or its own.
 
     Args:
         spec: Model whose body tree is walked from the free-joint roots, or from all children of
             the worldbody when there is no free joint.
-        scales: Body name -> factor. Roots not listed get 1.0.
+        scales: Body name -> scalar or three factors in that body's axes. Roots not listed get 1.0.
+            Inherited vectors follow the nearest named ancestor's frame. A rotated body takes
+            the scale along each of its own axes, as in the OpenSim segment mapping.
 
     Returns:
-        Body name -> factor for the bodies under those roots.
+        Body name -> factor for the bodies under those roots, and for a listed body elsewhere with all bodies below it.
+
+    Raises:
+        KeyError: If a body in ``scales`` is not in the model.
     """
-    out: dict[str, float] = {}
+    from .opensim_scales import _turned_factors
+
+    _check_names(spec, scales)
+    out: dict[str, float | np.ndarray] = {}
     roots = [b for b in spec.worldbody.bodies if any(j.type == mujoco.mjtJoint.mjJNT_FREE for j in b.joints)]
     roots = roots or list(spec.worldbody.bodies)
 
-    def walk(body: mujoco.MjsBody, parent: float) -> None:
-        out[body.name] = factor = scales.get(body.name, parent)
+    def walk(body: mujoco.MjsBody, factor: float | np.ndarray, rot: np.ndarray) -> None:
+        if body.name and body.name in scales:
+            value = scales[body.name]
+            axes = _factors(value)
+            factor = float(axes[0]) if np.ndim(value) == 0 else axes
+            rot = np.eye(3)
+        elif isinstance(factor, np.ndarray):
+            # Compose first. Projecting at each intermediate body would accumulate shear loss.
+            rot = rot @ _frame_rot(body.frame) @ _rot(_quat(body))
+        if body.name:
+            out[body.name] = _turned_factors(factor, rot) if isinstance(factor, np.ndarray) else factor
         for child in body.bodies:
-            walk(child, factor)
+            walk(child, factor, rot)
 
     for root in roots:
-        walk(root, scales.get(root.name, 1.0))
+        walk(root, 1.0, np.eye(3))
+    for name in [n for n in scales if n not in out]:
+        walk(spec.body(name), 1.0, np.eye(3))
     return out
 
 
@@ -217,11 +245,11 @@ def scale_spec(spec: mujoco.MjSpec, scales: Scales, *, total_mass: float | None 
         KeyError: If a body is not in the model.
         ValueError: For factors or a ``total_mass`` that are not finite and positive, points that
             cannot be fitted or fit outside 0.5 to 2, an OpenSim file for a model without a
-            segment mapping, or a ``total_mass`` whose subject is ambiguous.
+            segment mapping, or a ``total_mass`` whose subject is ambiguous or whose compiled mass misses the target.
         NotImplementedError: For a case the rules do not cover (see :func:`scale_report`). It is
             raised before any edit.
     """
-    if total_mass is not None and (not np.isfinite(total_mass) or total_mass <= 0):
+    if total_mass is not None and (isinstance(total_mass, (bool, np.bool_)) or not np.isfinite(total_mass) or total_mass <= 0):
         raise ValueError(f"total_mass must be finite and positive, got {total_mass}.")
     plan = _plan(spec, scales, total_mass)
     scaled = spec.copy()
@@ -303,20 +331,31 @@ def _plan(spec: mujoco.MjSpec, scales: Scales, total_mass: float | None = None) 
     else:
         factors = {body: _fit_points(body, *value) if _is_point_pair(value) else value for body, value in scales.items()}
         subject = set(scales)
-    names = {b.name for b in spec.bodies[1:]}
-    unknown = set(factors) - names
-    if unknown:
-        raise KeyError(f"Bodies not in the model: {sorted(unknown)}")
+    _check_names(spec, factors)
     resolved = {name: _factors(value) for name, value in factors.items()}
     report.factors = {name: s for name, s in resolved.items() if not np.array_equal(s, _UNIT)}
     if (report.factors or total_mass is not None) and spec.compiler.fusestatic:
         raise NotImplementedError("Cannot scale a spec with fusestatic: it removes bodies when compiled.")
-    _check_equalities(spec, report.factors)
+    compiled_ref: mujoco.MjModel | None = None
+
+    def get_ref() -> mujoco.MjModel:
+        nonlocal compiled_ref
+        if compiled_ref is None:
+            compiled_ref = spec.copy().compile()
+        return compiled_ref
+
+    _check_equalities(spec, report.factors, get_ref)
     _check_flexes(spec, report.factors)
     _check_inertia_from_geoms(spec, report.factors)
     mesh_scales = _mesh_scales(spec, report.factors)
-    _list_approximations(spec, report)
-    return _Plan(report.factors, subject, mesh_scales, report)
+    _list_approximations(spec, report, get_ref)
+    return _Plan(report.factors, subject, mesh_scales, report, ref=compiled_ref)
+
+
+def _check_names(spec: mujoco.MjSpec, scales: Mapping[str, Any]) -> None:
+    unknown = set(scales) - {b.name for b in spec.bodies[1:] if b.name}
+    if unknown:
+        raise KeyError(f"Bodies not in the model: {sorted(unknown)}")
 
 
 def _is_point_pair(value: object) -> TypeGuard[tuple[ArrayLike, ArrayLike]]:
@@ -325,7 +364,10 @@ def _is_point_pair(value: object) -> TypeGuard[tuple[ArrayLike, ArrayLike]]:
 
 
 def _factors(scale: float | ArrayLike) -> np.ndarray:
-    factors = np.broadcast_to(np.asarray(scale, dtype=float), (3,)).copy()
+    raw = np.asarray(scale)
+    if raw.dtype == bool:
+        raise ValueError(f"Scale factors must be numeric, not boolean, got {scale!r}.")
+    factors = np.broadcast_to(np.asarray(raw, dtype=float), (3,)).copy()
     if not np.all(np.isfinite(factors)) or np.any(factors <= 0):
         raise ValueError(f"Scale factors must be finite and positive, got {factors}.")
     return factors
@@ -354,7 +396,7 @@ def _fit_points(body: str, model_points: ArrayLike, measured_points: ArrayLike) 
     if np.sum(spread > spread[0] * 1e-6) < 3:
         factors = np.full(3, np.sqrt(np.sum(target**2) / np.sum(local**2)))
     else:
-        factors = _fit_axes(body, local, target)
+        factors = _fit_axes(local, target)
     low, high = _FIT_BOUNDS
     if np.any(factors < low) or np.any(factors > high):
         raise ValueError(
@@ -363,45 +405,21 @@ def _fit_points(body: str, model_points: ArrayLike, measured_points: ArrayLike) 
     return factors
 
 
-def _fit_axes(body: str, local: np.ndarray, target: np.ndarray) -> np.ndarray:
-    """Three factors and a rotation fitting centred points, by Levenberg-Marquardt."""
-    # Start from the column scales of the best linear map, then its rotation.
+def _fit_axes(local: np.ndarray, target: np.ndarray) -> np.ndarray:
+    """Three factors that fit centred points spanning three directions, up to a rotation, by nonlinear least squares."""
+    # Start from the column scales of the best linear map.
     linear = np.linalg.lstsq(local, target, rcond=None)[0]
-    log_s = np.log(np.clip(np.linalg.norm(linear, axis=1), 0.1, 10.0))
-    rot = _best_rotation(local * np.exp(log_s), target)
+    start = np.log(np.clip(np.linalg.norm(linear, axis=1), 0.1, 10.0))
 
-    def residual_jacobian(log_s: np.ndarray, rot: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        scaled = local * np.exp(log_s)
-        world = scaled @ rot.T
-        columns = [scaled[:, i, None] * rot[:, i] for i in range(3)]
-        columns += [np.cross(axis, world) for axis in np.eye(3)]
-        return (world - target).ravel(), np.stack(columns, axis=-1).reshape(-1, 6)
+    def residual(candidates: np.ndarray) -> np.ndarray:
+        """One column per column of log factors, each with its best rotation."""
+        scaled = [local * np.exp(log_s) for log_s in candidates.T]
+        return np.stack([(points @ _best_rotation(points, target).T - target).ravel() for points in scaled], axis=1)
 
-    damping = 1e-6
-    residual, jacobian = residual_jacobian(log_s, rot)
-    cost = float(residual @ residual)
-    for _ in range(200):
-        gradient, hessian = jacobian.T @ residual, jacobian.T @ jacobian
-        step = np.linalg.solve(hessian + damping * np.diag(np.diag(hessian).clip(1e-12)), -gradient)
-        new_s, new_rot = log_s + step[:3], _rotvec_to_mat(step[3:]) @ rot
-        new_cost = np.inf
-        if np.all(np.abs(new_s) <= _FIT_LOG_LIMIT):
-            new_residual, new_jacobian = residual_jacobian(new_s, new_rot)
-            new_cost = float(new_residual @ new_residual)
-        if new_cost <= cost:
-            log_s, rot, residual, jacobian = new_s, new_rot, new_residual, new_jacobian
-            done = cost - new_cost <= 1e-14 * max(cost, 1e-30) or np.linalg.norm(step) < 1e-12
-            cost, damping = new_cost, max(damping / 3, 1e-12)
-            if done:
-                break
-        else:
-            damping *= 10
-            if damping > 1e8:
-                break
-    # Column-normalized Jacobian in (log factors, rotation): rank and conditioning.
-    values = np.linalg.svd(jacobian / np.linalg.norm(jacobian, axis=0), compute_uv=False)
-    if values[-1] <= 0 or values[0] / values[-1] > 1e8:
-        raise ValueError(f"{body}: the points do not determine three factors.")
+    limit = np.full(3, _FIT_LOG_LIMIT)
+    log_s, _ = minimize.least_squares(
+        start, residual, [-limit, limit], xtol=1e-12, gtol=1e-14, max_iter=1000, verbose=minimize.Verbosity.SILENT
+    )
     return np.exp(log_s)
 
 
@@ -411,28 +429,11 @@ def _best_rotation(source: np.ndarray, target: np.ndarray) -> np.ndarray:
     return vt.T @ np.diag([1.0, 1.0, np.sign(np.linalg.det(vt.T @ u.T))]) @ u.T
 
 
-def _rotvec_to_mat(rotvec: np.ndarray) -> np.ndarray:
-    angle = float(np.linalg.norm(rotvec))
-    if angle == 0.0:
-        return np.eye(3)
-    quat = np.zeros(4)
-    mujoco.mju_axisAngle2Quat(quat, rotvec / angle, angle)
-    return _rot(quat)
-
-
-def _compiler(spec: mujoco.MjSpec, element: Any) -> Any:
-    """Compiler settings ``element`` compiles with: those of its attached spec (MuJoCo 3.6+), else the root's.
-
-    They are shared with the spec it came from, so they are read here and never written.
-    """
-    return getattr(element, "compiler", None) or spec.compiler
-
-
-def _quat(spec: mujoco.MjSpec, element: Any) -> np.ndarray:
+def _quat(element: Any) -> np.ndarray:
     """Orientation of ``element`` in its parent frame, resolving euler, axis-angle and the rest."""
     alt, quat = element.alt, np.zeros(4)
     kind = int(alt.type)
-    compiler = _compiler(spec, element)
+    compiler = element.compiler
     to_rad = np.pi / 180.0 if compiler.degree else 1.0
     if kind == int(_ORIENT.mjORIENTATION_QUAT):
         quat[:] = element.quat
@@ -460,26 +461,26 @@ def _rot(quat: np.ndarray) -> np.ndarray:
     return mat.reshape(3, 3)
 
 
-def _frame_pose(spec: mujoco.MjSpec, frame: Any) -> tuple[np.ndarray, np.ndarray]:
+def _frame_pose(frame: Any) -> tuple[np.ndarray, np.ndarray]:
     """Origin and rotation of a (possibly nested) frame in its body's coordinates."""
     if frame is None:
         return np.zeros(3), np.eye(3)
-    origin, rot = _frame_pose(spec, frame.frame)
-    return origin + rot @ np.asarray(frame.pos, dtype=float), rot @ _rot(_quat(spec, frame))
+    origin, rot = _frame_pose(frame.frame)
+    return origin + rot @ np.asarray(frame.pos, dtype=float), rot @ _rot(_quat(frame))
 
 
-def _frame_rot(spec: mujoco.MjSpec, frame: Any) -> np.ndarray:
+def _frame_rot(frame: Any) -> np.ndarray:
     """Rotation of a (possibly nested) frame in its body's coordinates."""
-    return _frame_pose(spec, frame)[1]
+    return _frame_pose(frame)[1]
 
 
-def _scaled_point(spec: mujoco.MjSpec, frame: Any, s: np.ndarray, point: ArrayLike) -> np.ndarray:
+def _scaled_point(frame: Any, s: np.ndarray, point: ArrayLike) -> np.ndarray:
     """A point given in ``frame`` coordinates, moved as its body scales by ``diag(s)``.
 
     Frames themselves are left alone: MuJoCo ignores edits of a frame once a spec has been
     compiled, and a copy keeps that state, so the scaling goes into the point instead.
     """
-    origin, rot = _frame_pose(spec, frame)
+    origin, rot = _frame_pose(frame)
     return rot.T @ (s * (origin + rot @ np.asarray(point, dtype=float)) - origin)
 
 
@@ -488,18 +489,22 @@ def _axis_factors(s: np.ndarray, rot: np.ndarray) -> np.ndarray:
     return np.linalg.norm(np.diag(s) @ rot, axis=0)
 
 
-def _geom_rot(spec: mujoco.MjSpec, geom: Any) -> np.ndarray:
+def _geom_rot(geom: Any) -> np.ndarray:
     """Rotation of a geom's own axes in its body's coordinates."""
-    frame_rot = _frame_rot(spec, geom.frame)
+    frame_rot = _frame_rot(geom.frame)
     if np.isnan(geom.fromto[0]):
-        return frame_rot @ _rot(_quat(spec, geom))
+        return frame_rot @ _rot(_quat(geom))
     ends = np.asarray(geom.fromto, dtype=float).reshape(2, 3)
     quat = np.zeros(4)
     mujoco.mju_quatZ2Vec(quat, ends[0] - ends[1])
     return frame_rot @ _rot(quat)
 
 
-def _check_equalities(spec: mujoco.MjSpec, factors: Mapping[str, np.ndarray]) -> None:
+def _check_equalities(
+    spec: mujoco.MjSpec,
+    factors: Mapping[str, np.ndarray],
+    get_ref: Callable[[], mujoco.MjModel] | None = None,
+) -> None:
     """Body anchors of connect and weld equalities are not scaled; site anchors follow their sites."""
     for eq in spec.equalities:
         if (
@@ -516,7 +521,7 @@ def _check_equalities(spec: mujoco.MjSpec, factors: Mapping[str, np.ndarray]) ->
         if eq.type == mujoco.mjtEq.mjEQ_WELD and eq.objtype == mujoco.mjtObj.mjOBJ_BODY and np.any(np.asarray(eq.data)[6:10])
     ]
     if factors and explicit:
-        ref = spec.copy().compile()
+        ref = get_ref() if get_ref is not None else spec.copy().compile()
         for eq in explicit:
             if _relative_pose_changes(ref, ref.body(eq.name1).id, ref.body(eq.name2).id if eq.name2 else 0, factors):
                 raise NotImplementedError(
@@ -558,36 +563,9 @@ def _check_inertia_from_geoms(spec: mujoco.MjSpec, factors: Mapping[str, np.ndar
     if int(spec.compiler.inertiafromgeom) == true:
         return
     for body in spec.bodies[1:]:
-        if body.name in factors and int(_compiler(spec, body).inertiafromgeom) == true:
+        if body.name in factors and int(body.compiler.inertiafromgeom) == true:
             raise NotImplementedError(
                 f"Body {body.name!r} comes from an attached spec with inertiafromgeom='true', which would overrule its scaled inertia."
-            )
-
-
-def _check_orientations(spec: mujoco.MjSpec, ref: mujoco.MjModel, ids: Sequence[int]) -> None:
-    """Refuse a spec whose bodies, sites or primitive geoms do not resolve as the compiler resolved them.
-
-    Before MuJoCo 3.6 an attached spec's own angle unit and euler sequence are not exposed, so its
-    elements would resolve with the root's: scaling would follow the wrong axes.
-    """
-    resolved = [
-        (b.name, _frame_rot(spec, b.frame) @ _rot(_quat(spec, b)), ref.body_quat[i]) for b, i in zip(spec.bodies[1:], ids[1:])
-    ]
-    resolved += [
-        (s.name, _frame_rot(spec, s.frame) @ _rot(_quat(spec, s)), ref.site(s.name).quat if s.name else ref.site_quat[k])
-        for k, s in enumerate(spec.sites)
-        if np.isnan(s.fromto[0])
-    ]
-    resolved += [
-        (g.name, _geom_rot(spec, g), ref.geom(g.name).quat)
-        for g in spec.geoms
-        if g.name and not g.meshname and np.isnan(g.fromto[0])
-    ]
-    for name, rot, quat in resolved:
-        if not np.allclose(rot, _rot(quat), atol=1e-6):
-            raise NotImplementedError(
-                f"{name!r} does not resolve to its compiled orientation, so its scaling axes are unknown; an attached spec "
-                "with its own angle unit or euler sequence needs MuJoCo 3.6 or later."
             )
 
 
@@ -601,7 +579,7 @@ def _mesh_scales(spec: mujoco.MjSpec, factors: Mapping[str, np.ndarray]) -> dict
         if geom.type in (mujoco.mjtGeom.mjGEOM_HFIELD, mujoco.mjtGeom.mjGEOM_SDF):
             raise NotImplementedError(f"Cannot scale geom {geom.name!r} of type {geom.type}.")
         if geom.meshname:  # a primitive with a mesh is fitted to it when compiled
-            scale = _axis_factors(s, _geom_rot(spec, geom))
+            scale = _axis_factors(s, _geom_rot(geom))
             if not np.allclose(mesh_scales.setdefault(geom.meshname, scale), scale):
                 raise NotImplementedError(
                     f"Mesh {geom.meshname!r} is shared by geoms needing different scales; give each its own mesh asset."
@@ -615,11 +593,15 @@ def _mesh_scales(spec: mujoco.MjSpec, factors: Mapping[str, np.ndarray]) -> dict
     return mesh_scales
 
 
-def _list_approximations(spec: mujoco.MjSpec, report: ScaleReport) -> None:
+def _list_approximations(
+    spec: mujoco.MjSpec,
+    report: ScaleReport,
+    get_ref: Callable[[], mujoco.MjModel] | None = None,
+) -> None:
     """Fill the report with the geoms and items the rules cannot follow exactly."""
     for index, geom in enumerate(spec.geoms):
         s = report.factors.get(geom.parent.name)
-        if s is not None and np.ptp(s) > 0 and _shape_is_approximate(geom, s, _geom_rot(spec, geom)):
+        if s is not None and np.ptp(s) > 0 and _shape_is_approximate(geom, s, _geom_rot(geom)):
             report.approximated_geoms.append(geom.name or f"{geom.parent.name}/geom{index}")
     for skin in spec.skins:
         report.skipped.append(f"skin {skin.name}: its bind pose is not scaled")
@@ -628,16 +610,24 @@ def _list_approximations(spec: mujoco.MjSpec, report: ScaleReport) -> None:
         for b in spec.bodies[1:]
         if b.name in report.factors or (b.parent is not None and b.parent.name in report.factors)
     }
-    for tendon in spec.tendons:
-        for wrap in tendon.path:
-            if (
-                wrap.type == mujoco.mjtWrap.mjWRAP_JOINT
-                and abs(wrap.coef) >= _ANGLE_COEF
-                and wrap.target.type == mujoco.mjtJoint.mjJNT_HINGE
-                and wrap.target.parent.name in scaled_bodies
-            ):
-                report.skipped.append(f"tendon {tendon.name}: a spring on a joint angle keeps its torque")
-                break
+    has_angle_wrap = any(
+        wrap.type == mujoco.mjtWrap.mjWRAP_JOINT and abs(wrap.coef) >= _ANGLE_COEF
+        for tendon in spec.tendons
+        for wrap in tendon.path
+    )
+    if has_angle_wrap and scaled_bodies:
+        ref = get_ref() if get_ref is not None else spec.copy().compile()
+        for t_id in range(ref.ntendon):
+            adr, num = int(ref.tendon_adr[t_id]), int(ref.tendon_num[t_id])
+            for w in range(adr, adr + num):
+                if int(ref.wrap_type[w]) != int(mujoco.mjtWrap.mjWRAP_JOINT) or abs(float(ref.wrap_prm[w])) < _ANGLE_COEF:
+                    continue
+                j_id = int(ref.wrap_objid[w])
+                if int(ref.jnt_type[j_id]) == int(mujoco.mjtJoint.mjJNT_HINGE):
+                    b_name = ref.body(int(ref.jnt_bodyid[j_id])).name
+                    if b_name in scaled_bodies:
+                        report.skipped.append(f"tendon {ref.tendon(t_id).name}: a spring on a joint angle keeps its torque")
+                        break
     slide_joints = {j.name for j in spec.joints if j.type == mujoco.mjtJoint.mjJNT_SLIDE}
     for actuator in spec.actuators:
         moves_slide = actuator.trntype == mujoco.mjtTrn.mjTRN_JOINT and actuator.target in slide_joints
@@ -669,11 +659,9 @@ def _apply(spec: mujoco.MjSpec, plan: _Plan, total_mass: float | None) -> None:
     if not factors and total_mass is None:
         return
     # Compile copies only: compiling ``spec`` itself would freeze its frames.
-    ref = spec.copy().compile()
+    ref = plan.ref if plan.ref is not None else spec.copy().compile()
     ids = [ref.body(b.name).id if b.name else i for i, b in enumerate(spec.bodies)]
     authored = _without_free_alignment(spec, ref)
-    if factors:
-        _check_orientations(spec, authored, ids)
     rescaled = None
     if total_mass is not None:
         rescaled = _subject_bodies(spec, ref, ids, plan.subject)
@@ -689,12 +677,22 @@ def _apply(spec: mujoco.MjSpec, plan: _Plan, total_mass: float | None) -> None:
     _scale_joint_couplings(spec, ref, slide)
 
     scaled = spec.copy().compile()
+    if total_mass is not None and rescaled is not None:
+        actual = sum(scaled.body_mass[i] for _, i in rescaled)
+        if not np.isclose(actual, total_mass, rtol=1e-12, atol=0):
+            raise ValueError(
+                f"Requested total_mass={total_mass:g} kg, but the subject compiles to {actual:g} kg. "
+                "Check the compiler boundmass on the subject and its attached components."
+            )
+    else:
+        _report_compiler_floors(spec, scaled, plan.report)
     data = mujoco.MjData(scaled)
     assemble_qpos(scaled, data)
     mujoco.mj_forward(scaled, data)
     ratio = _tendon_ratios(ref, scaled, ref_data, data, slide, plan.report)
-    _scale_tendons(spec, ref, ratio, _moment_arm_factors(ref, hinge))
-    _scale_muscles(spec, ref, ref_data, data, ratio, peak_force)
+    moment_arm = _moment_arm_factors(ref, hinge)
+    _scale_tendons(spec, ref, ratio, moment_arm)
+    _scale_muscles(spec, ref, ref_data, data, ratio, slide, peak_force, moment_arm)
     _align_roots(spec, ref, scaled, factors)
 
 
@@ -714,7 +712,23 @@ def _without_free_alignment(spec: mujoco.MjSpec, ref: mujoco.MjModel) -> mujoco.
     return copy.compile()
 
 
-def assemble_qpos(model: mujoco.MjModel, data: mujoco.MjData, qpos: np.ndarray | None = None) -> np.ndarray:
+def _polyval5(x: float, coef: np.ndarray) -> float:
+    return float(coef[0] + x * (coef[1] + x * (coef[2] + x * (coef[3] + x * coef[4]))))
+
+
+def _coupling_indices(model: mujoco.MjModel) -> tuple[JointCouplings, list[int]]:
+    joints = JointCouplings.from_model(model)
+    ties = [i for i in range(model.neq) if _is_slide_tie(model, i)]
+    return joints, ties
+
+
+def assemble_qpos(
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    qpos: np.ndarray | None = None,
+    *,
+    _indices: tuple[JointCouplings, list[int]] | None = None,
+) -> np.ndarray:
     """Set ``data.qpos`` to a pose with its active joint and slide-tendon couplings satisfied.
 
     MuJoCo couples ``q1 - q1_0 = sum_k c_k (q2 - q2_0)^k``, which ``qpos0`` can violate when
@@ -729,36 +743,29 @@ def assemble_qpos(model: mujoco.MjModel, data: mujoco.MjData, qpos: np.ndarray |
 
     Returns:
         A copy of the assembled pose.
+
+    Raises:
+        ValueError: If joint equalities conflict or form a cycle, or the slide ties fail to settle.
     """
-    q = model.qpos0.copy() if qpos is None else np.array(qpos, dtype=float)
-    joints = [i for i in range(model.neq) if model.eq_type[i] == mujoco.mjtEq.mjEQ_JOINT and model.eq_active0[i]]
-    ties = [i for i in range(model.neq) if _is_slide_tie(model, i)]
-    # A chain of couplings (q1 driven by a coupled q2) settles in this many passes.
-    for _ in range(max(len(joints), 1)):
-        previous = q.copy()
-        for i in joints:
-            first = model.jnt_qposadr[model.eq_obj1id[i]]
-            second = model.eq_obj2id[i]
-            offset = 0.0
-            if second >= 0:
-                address = model.jnt_qposadr[second]
-                offset = q[address] - model.qpos0[address]
-            q[first] = model.qpos0[first] + np.polynomial.polynomial.polyval(offset, model.eq_data[i, :5])
-        if np.array_equal(q, previous):
-            break
-    data.qpos[:] = q
-    if ties:
-        for _ in range(2):  # a tie's path may run over the node of another tie
-            _forward_tendons(model, data)
-            for i in ties:
-                first, second = model.eq_obj1id[i], model.eq_obj2id[i]
-                offset = data.ten_length[second] - model.tendon_length0[second] if second >= 0 else 0.0
-                joint = model.wrap_objid[model.tendon_adr[first]]
-                coef = model.wrap_prm[model.tendon_adr[first]]
-                poly = np.polynomial.polynomial.polyval(offset, model.eq_data[i, :5])
-                data.qpos[model.jnt_qposadr[joint]] = model.qpos0[model.jnt_qposadr[joint]] + poly / coef
-    _forward_tendons(model, data)
-    return data.qpos.copy()
+    data.qpos[:] = model.qpos0 if qpos is None else qpos
+    joints, ties = _indices if _indices is not None else _coupling_indices(model)
+    # Each pass resolves every joint chain and one more level of tendon ties.
+    for _ in range(len(ties) + 1):
+        project_joint_couplings(joints, data.qpos)
+        _forward_tendons(model, data)
+        changed = False
+        for i in ties:
+            first, second = int(model.eq_obj1id[i]), int(model.eq_obj2id[i])
+            offset = float(data.ten_length[second] - model.tendon_length0[second]) if second >= 0 else 0.0
+            wrap = model.tendon_adr[first]
+            jadr = model.jnt_qposadr[model.wrap_objid[wrap]]
+            value = model.qpos0[jadr] + _polyval5(offset, model.eq_data[i]) / model.wrap_prm[wrap]
+            if data.qpos[jadr] != value:
+                data.qpos[jadr] = value
+                changed = True
+        if not changed:
+            return data.qpos.copy()
+    raise ValueError("Could not assemble the joint and slide-tendon couplings.")
 
 
 def free_joints(model: mujoco.MjModel) -> list[int]:
@@ -786,7 +793,7 @@ def matched_poses(
     """Random poses of a model and its scaled copy, inside ``fraction`` of the joint ranges.
 
     Both take the same angles and each slide joint its own translation, with their couplings
-    assembled.
+    assembled. Limited ball joints share the same rotation within the requested fraction of their cone.
 
     Args:
         reference: The compiled unscaled model.
@@ -809,10 +816,22 @@ def matched_poses(
         q_model[:, adr] = q_ref[:, adr]
         if model.jnt_type[j] == mujoco.mjtJoint.mjJNT_SLIDE and high > low:
             q_model[:, adr] *= float(np.ptp(model.jnt_range[j])) / (high - low)
+    for j in np.flatnonzero((reference.jnt_type == int(mujoco.mjtJoint.mjJNT_BALL)) & (reference.jnt_limited != 0)):
+        name = reference.joint(int(j)).name
+        k = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name) if name else int(j)
+        if not 0 <= k < model.njnt or int(model.jnt_type[k]) != int(mujoco.mjtJoint.mjJNT_BALL):
+            continue
+        axes = rng.normal(size=(n, 3))
+        axes /= np.linalg.norm(axes, axis=1, keepdims=True)
+        half = 0.5 * rng.uniform(0, min(np.pi, float(reference.jnt_range[j, 1]) * fraction), n)
+        quats = np.column_stack([np.cos(half), np.sin(half)[:, None] * axes])
+        for poses, adr in ((q_ref, int(reference.jnt_qposadr[j])), (q_model, int(model.jnt_qposadr[k]))):
+            poses[:, adr : adr + 4] = quats
     for m, poses in ((reference, q_ref), (model, q_model)):
         data = mujoco.MjData(m)
+        indices = _coupling_indices(m)
         for k in range(n):
-            poses[k] = assemble_qpos(m, data, poses[k])
+            poses[k] = assemble_qpos(m, data, poses[k], _indices=indices)
     return q_ref, q_model
 
 
@@ -859,11 +878,11 @@ def _scale_geometry(
     for body_index, body in enumerate(spec.bodies[1:], start=1):
         parent_s = factors.get(body.parent.name, _UNIT) if body.parent else _UNIT
         s = factors.get(body.name)
-        body_rot = _frame_rot(spec, body.frame) @ _rot(_quat(spec, body))
+        body_rot = _frame_rot(body.frame) @ _rot(_quat(body))
         body_id = ref.body(body.name).id if body.name else body_index
         joint_ids = np.flatnonzero(ref.jnt_bodyid == body_id)
         for joint, joint_id in zip(body.joints, joint_ids, strict=True):
-            axis = _frame_rot(spec, joint.frame) @ np.asarray(joint.axis, dtype=float)
+            axis = _frame_rot(joint.frame) @ np.asarray(joint.axis, dtype=float)
             if joint.type == mujoco.mjtJoint.mjJNT_SLIDE:
                 # A slide joint's translation lies in the parent's frame.
                 along = body_rot @ axis
@@ -874,15 +893,15 @@ def _scale_geometry(
             elif joint.type == mujoco.mjtJoint.mjJNT_HINGE and s is not None:
                 hinge[int(joint_id)] = _radial_factor(s, axis, np.eye(3))
         if not np.array_equal(parent_s, _UNIT):
-            body.pos = _scaled_point(spec, body.frame, parent_s, body.pos)
+            body.pos = _scaled_point(body.frame, parent_s, body.pos)
         if s is None:
             continue
         for element in (*body.joints, *body.cameras, *body.lights):
-            element.pos = _scaled_point(spec, element.frame, s, element.pos)
+            element.pos = _scaled_point(element.frame, s, element.pos)
         for shape in (*body.sites, *body.geoms):
-            _scale_geom(spec, shape, s)
+            _scale_geom(shape, s)
     for name, scale in mesh_scales.items():
-        _rescale_mesh(spec, name, scale)
+        _rescale_mesh(spec, ref, name, scale)
     _scale_keyframes(spec, ref, slide)
     return slide, hinge
 
@@ -897,96 +916,79 @@ def _scale_slide_joint(joint: Any, factor: float) -> None:
     joint.damping = _soften(joint.damping, factor)
 
 
-def _soften(coefficients: Any, ratio: float) -> Any:
-    """Coefficient(s) of a spring or damper whose length or speed grows by ``ratio``.
+def _soften(coefficients: ArrayLike, ratio: float) -> np.ndarray:
+    """Coefficients of a spring or damper whose length or speed grows by ``ratio``.
 
-    The force is ``sum_n k_n x**n`` (one term before MuJoCo's polynomial springs), so ``k_n``
-    takes ``ratio**-n``.
+    The force is ``sum_n k_n x**n``, so ``k_n`` takes ``ratio**-n``.
     """
-    if np.ndim(coefficients) == 0:
-        return float(coefficients) / ratio
     values = np.asarray(coefficients, dtype=float)
     return values / ratio ** np.arange(1, len(values) + 1)
 
 
-def _rescale_mesh(spec: mujoco.MjSpec, name: str, scale: np.ndarray) -> None:
+def _rescale_mesh(spec: mujoco.MjSpec, ref: mujoco.MjModel, name: str, scale: np.ndarray) -> None:
     """Recreate an edited mesh so that precompiled bounds cannot survive its new scale."""
     mesh = spec.mesh(name)
     # MuJoCo keeps internal mesh bounds across recompilation of a spec that compiled before.
-    # Copy authored fields, not XML or compiled vertices and principal-axis frames.
+    # Copy every authored field, not XML or compiled vertices and principal-axis frames.
     attributes: dict[str, Any] = {}
-    arrays = {
-        "refpos",
-        "refquat",
-        "scale",
-        "uservert",
-        "usernormal",
-        "usertexcoord",
-        "userface",
-        "userfacenormal",
-        "userfacetexcoord",
-        "usernode",
-        "usertet",
-    }
-    for key in (
-        "name",
-        "content_type",
-        "file",
-        "refpos",
-        "refquat",
-        "scale",
-        "inertia",
-        "smoothnormal",
-        "needsdf",
-        "maxhullvert",
-        "uservert",
-        "usernormal",
-        "usertexcoord",
-        "userface",
-        "userfacenormal",
-        "userfacetexcoord",
-        "usernode",
-        "usertet",
-        "material",
-        "octree_maxdepth",
-        "info",
-    ):
-        if hasattr(mesh, key):
-            value = getattr(mesh, key)
-            attributes[key] = np.array(value, copy=True) if key in arrays else value
+    for key in dir(mesh):
+        value = getattr(mesh, key)
+        if not key.startswith("_") and key not in _MESH_SPEC_FIELDS and not callable(value):
+            attributes[key] = np.array(value) if np.ndim(value) else value
     attributes["scale"] *= scale
     # The mesh found its file through its own spec's meshdir; the replacement lives in the root spec.
-    meshdir = getattr(_compiler(spec, mesh), "meshdir", "")
-    if meshdir and os.path.isabs(meshdir) and attributes.get("file") and not os.path.isabs(attributes["file"]):
-        attributes["file"] = os.path.join(meshdir, attributes["file"])
+    mesh_compiler = mesh.compiler
+    meshdir = getattr(mesh_compiler, "meshdir", "")
+    mesh_file = attributes.get("file")
+    if mesh_file and not os.path.isabs(mesh_file):
+        if meshdir and os.path.isabs(meshdir):
+            attributes["file"] = Path(meshdir, mesh_file).as_posix()
+        elif mesh_compiler is not spec.compiler:
+            mesh_id = mujoco.mj_name2id(ref, mujoco.mjtObj.mjOBJ_MESH, name)
+            adr = int(ref.mesh_pathadr[mesh_id]) if mesh_id >= 0 else -1
+            if adr >= 0:
+                resolved = ref.paths[adr : ref.paths.index(b"\x00", adr)].decode()
+                if resolved and os.path.isabs(resolved):
+                    attributes["file"] = Path(resolved).as_posix()
     classname = mesh.classname
     spec.delete(mesh)
     replacement = spec.add_mesh(**attributes)
     replacement.classname = classname
 
 
-def _scale_placement(spec: mujoco.MjSpec, element: Any, s: np.ndarray) -> None:
+def _scale_placement(element: Any, s: np.ndarray) -> None:
     """Scale the position, or the ``fromto`` end points, of a geom or site."""
     if np.isnan(element.fromto[0]):
-        element.pos = _scaled_point(spec, element.frame, s, element.pos)
+        element.pos = _scaled_point(element.frame, s, element.pos)
     else:
         ends = np.asarray(element.fromto, dtype=float).reshape(2, 3)
-        element.fromto = np.concatenate([_scaled_point(spec, element.frame, s, end) for end in ends])
+        element.fromto = np.concatenate([_scaled_point(element.frame, s, end) for end in ends])
 
 
-def _scale_geom(spec: mujoco.MjSpec, shape: Any, s: np.ndarray) -> None:
+def _scale_geom(shape: Any, s: np.ndarray) -> None:
     """Scale the size and place of a geom or site; meshes are rescaled by :func:`_rescale_mesh`."""
-    frame_rot = _frame_rot(spec, shape.frame)
     kind = shape.type
     if not np.isnan(shape.fromto[0]):
-        ends = np.asarray(shape.fromto, dtype=float).reshape(2, 3)
-        shape.size[0] *= _radial_factor(s, ends[0] - ends[1], frame_rot)
-        _scale_placement(spec, shape, s)
+        scale = _axis_factors(s, _geom_rot(shape))
+        _scale_placement(shape, s)
+        if kind in (mujoco.mjtGeom.mjGEOM_BOX, mujoco.mjtGeom.mjGEOM_ELLIPSOID) and np.ptp(s) > 0:
+            # MuJoCo's fromto uses size[0] for both transverse axes. Resolve the
+            # scaled endpoints in their own frame so the two widths can differ.
+            ends = np.asarray(shape.fromto, dtype=float).reshape(2, 3)
+            axis = ends[0] - ends[1]
+            shape.pos = ends.mean(axis=0)
+            shape.alt.type = _ORIENT.mjORIENTATION_QUAT
+            mujoco.mju_quatZ2Vec(shape.quat, axis)
+            shape.size[:2] = shape.size[0] * scale[:2]
+            shape.size[2] = np.linalg.norm(axis) / 2
+            shape.fromto = np.full(6, np.nan)
+        else:
+            shape.size[0] *= float(np.mean(scale[:2]))
         return
-    _scale_placement(spec, shape, s)
+    _scale_placement(shape, s)
     if getattr(shape, "meshname", ""):  # a primitive fitted to a mesh takes its size from the scaled mesh
         return
-    scale = _axis_factors(s, frame_rot @ _rot(_quat(spec, shape)))
+    scale = _axis_factors(s, _geom_rot(shape))
     if kind == mujoco.mjtGeom.mjGEOM_SPHERE:
         shape.size = np.asarray(shape.size) * float(np.mean(s))
     elif kind in (mujoco.mjtGeom.mjGEOM_CAPSULE, mujoco.mjtGeom.mjGEOM_CYLINDER):
@@ -1051,6 +1053,23 @@ def _scale_inertia(
                 _set_inertial(body, ref.body_mass[i], ref.body_ipos[i], ref.body_inertia[i], ref.body_iquat[i])
             body.mass *= k
             body.inertia = _on_triangle(np.asarray(body.inertia) * k)
+
+
+def _report_compiler_floors(spec: mujoco.MjSpec, scaled: mujoco.MjModel, report: ScaleReport) -> None:
+    """Report compiler floors that raised a scaled mass or principal moment."""
+    for name in report.factors:
+        body = spec.body(name)
+        if not body.explicitinertial:
+            continue
+        compiler = body.compiler
+        i = scaled.body(name).id
+        if body.mass < compiler.boundmass == scaled.body_mass[i]:
+            report.skipped.append(f"body {name}: boundmass raised mass from {body.mass:g} to {compiler.boundmass:g} kg")
+        minimum = min(body.inertia)
+        if minimum < compiler.boundinertia == min(scaled.body_inertia[i]):
+            report.skipped.append(
+                f"body {name}: boundinertia raised the smallest principal moment from {minimum:g} to {compiler.boundinertia:g} kg m^2"
+            )
 
 
 def _subject_bodies(
@@ -1163,22 +1182,23 @@ def _tendon_ratios(
     if not moved.any():
         return ratio
     default_paths = _same_paths([_tendon_paths(ref, ref_data)], [_tendon_paths(scaled, data)])[0]
-    changed = moved & ~default_paths
-    if not changed.any():
+    changed = np.flatnonzero(moved & ~default_paths).tolist()
+    if not changed:
         return ratio
     ref_poses, poses = matched_poses(ref, scaled, _BRANCH_POSES, seed=0)
-    lengths_ref, paths_ref = _tendon_states(ref, ref_poses)
-    lengths, paths = _tendon_states(scaled, poses)
+    # Only tendons that changed path at rest can use the sampled median.
+    lengths_ref, paths_ref = _tendon_states(ref, ref_poses, changed)
+    lengths, paths = _tendon_states(scaled, poses, changed)
     same = _same_paths(paths_ref, paths)
-    for tendon in np.flatnonzero(changed):
-        usable = same[:, tendon] & (np.abs(lengths_ref[:, tendon]) > mujoco.mjMINVAL)
-        name = ref.tendon(int(tendon)).name
+    for column, tendon in enumerate(changed):
+        usable = same[:, column] & (np.abs(lengths_ref[:, column]) > mujoco.mjMINVAL)
+        name = ref.tendon(tendon).name
         if not usable.any():
             report.skipped.append(
                 f"tendon {name}: no sampled pose has its unscaled wrap path, so the default pose sets its length ratio"
             )
             continue
-        median = float(np.median(lengths[usable, tendon] / lengths_ref[usable, tendon]))
+        median = float(np.median(lengths[usable, column] / lengths_ref[usable, column]))
         if abs(ratio[tendon] / median - 1.0) > _BRANCH_TOL:
             report.skipped.append(
                 f"tendon {name}: a wrap changes its path in the default pose; the length ratio is the median over {int(usable.sum())} poses"
@@ -1187,21 +1207,21 @@ def _tendon_ratios(
     return ratio
 
 
-def _tendon_states(model: mujoco.MjModel, poses: np.ndarray) -> tuple[np.ndarray, list[list[_TendonPath]]]:
-    """Tendon lengths and paths over poses."""
+def _tendon_states(model: mujoco.MjModel, poses: np.ndarray, tendons: list[int]) -> tuple[np.ndarray, list[list[_TendonPath]]]:
+    """Sample lengths and paths in the order of the selected tendon IDs."""
     data = mujoco.MjData(model)
-    lengths = np.empty((len(poses), model.ntendon))
+    lengths = np.empty((len(poses), len(tendons)))
     paths = []
     for k, q in enumerate(poses):
         data.qpos[:] = q
         _forward_tendons(model, data)
-        lengths[k] = data.ten_length
-        paths.append(_tendon_paths(model, data))
+        lengths[k] = data.ten_length[tendons]
+        paths.append(_tendon_paths(model, data, tendons))
     return lengths, paths
 
 
-def _tendon_paths(model: mujoco.MjModel, data: mujoco.MjData) -> list[_TendonPath]:
-    """The path of every tendon: its objects, and the side each wrap geom is passed on.
+def _tendon_paths(model: mujoco.MjModel, data: mujoco.MjData, tendons: Sequence[int] | None = None) -> list[_TendonPath]:
+    """The objects and wrap sides for each selected tendon, or all tendons by default.
 
     Needs up-to-date tendons. A side is the direction from the wrap geom's centre to the middle of
     the arc, in the geom's frame (and in its plane for a cylinder). Between the arc's end points
@@ -1210,28 +1230,55 @@ def _tendon_paths(model: mujoco.MjModel, data: mujoco.MjData) -> list[_TendonPat
     """
     objects = data.wrap_obj.ravel()
     points = data.wrap_xpos.reshape(-1, 3)
+    geom_xpos = data.geom_xpos
+    geom_xmat = data.geom_xmat.reshape(-1, 3, 3)
+    geom_type = model.geom_type
+    ten_wrapadr = data.ten_wrapadr
+    ten_wrapnum = data.ten_wrapnum
     cylinder = int(mujoco.mjtGeom.mjGEOM_CYLINDER)
+    empty_sides = np.empty((0, 3))
     paths = []
-    for tendon in range(model.ntendon):
-        start, stop = data.ten_wrapadr[tendon], data.ten_wrapadr[tendon] + data.ten_wrapnum[tendon]
-        path = objects[start:stop].copy()
-        sides = np.empty((0, 3))
+    if tendons is None:
+        tendons = range(model.ntendon)
+    for tendon in tendons:
+        num = int(ten_wrapnum[tendon])
+        start = int(ten_wrapadr[tendon])
+        path = objects[start : start + num].copy()
+        if num <= 2:
+            paths.append(_TendonPath(path, empty_sides))
+            continue
         # A geom's two points are consecutive and follow a site, so the previous point always exists.
-        arcs = np.flatnonzero(path >= 0)[::2]
-        if len(arcs):
-            sides = np.empty((len(arcs), 3))
-            for row, k in enumerate(arcs):
-                geom = path[k]
-                frame = data.geom_xmat[geom].reshape(3, 3)
-                first = (points[start + k] - data.geom_xpos[geom]) @ frame
-                second = (points[start + k + 1] - data.geom_xpos[geom]) @ frame
-                arrival = (points[start + k] - points[start + k - 1]) @ frame
-                if int(model.geom_type[geom]) == cylinder:
-                    first[2] = second[2] = arrival[2] = 0.0
-                middle = first + second
-                if np.cross(first, arrival) @ np.cross(first, second) < 0:
-                    middle = -middle
-                sides[row] = middle
+        arcs = [k for k in range(num) if path[k] >= 0][::2]
+        if not arcs:
+            paths.append(_TendonPath(path, empty_sides))
+            continue
+        sides = np.empty((len(arcs), 3))
+        for row, k in enumerate(arcs):
+            geom = int(path[k])
+            frame = geom_xmat[geom]
+            gpos = geom_xpos[geom]
+            p_k = points[start + k]
+            first = (p_k - gpos) @ frame
+            second = (points[start + k + 1] - gpos) @ frame
+            arrival = (p_k - points[start + k - 1]) @ frame
+            if int(geom_type[geom]) == cylinder:
+                f0, f1, f2 = float(first[0]), float(first[1]), 0.0
+                s0, s1, s2 = float(second[0]), float(second[1]), 0.0
+                a0, a1, a2 = float(arrival[0]), float(arrival[1]), 0.0
+            else:
+                f0, f1, f2 = float(first[0]), float(first[1]), float(first[2])
+                s0, s1, s2 = float(second[0]), float(second[1]), float(second[2])
+                a0, a1, a2 = float(arrival[0]), float(arrival[1]), float(arrival[2])
+            ca0 = f1 * a2 - f2 * a1
+            ca1 = f2 * a0 - f0 * a2
+            ca2 = f0 * a1 - f1 * a0
+            cs0 = f1 * s2 - f2 * s1
+            cs1 = f2 * s0 - f0 * s2
+            cs2 = f0 * s1 - f1 * s0
+            sign = -1.0 if (ca0 * cs0 + ca1 * cs1 + ca2 * cs2) < 0.0 else 1.0
+            sides[row, 0] = sign * (f0 + s0)
+            sides[row, 1] = sign * (f1 + s1)
+            sides[row, 2] = sign * (f2 + s2)
         paths.append(_TendonPath(path, sides))
     return paths
 
@@ -1240,8 +1287,15 @@ def _same_paths(paths_ref: Sequence[Sequence[_TendonPath]], paths: Sequence[Sequ
     """Per pose and tendon, whether two models' paths have the same objects, each passed on the same side."""
     same = np.empty((len(paths), len(paths[0])), dtype=bool)
     for k, (pose_ref, pose) in enumerate(zip(paths_ref, paths)):
+        row = same[k]
         for tendon, (a, b) in enumerate(zip(pose_ref, pose)):
-            same[k, tendon] = np.array_equal(a.objects, b.objects) and bool(np.all(np.sum(a.sides * b.sides, axis=1) > 0))
+            ao, bo = a.objects, b.objects
+            if ao.shape != bo.shape or ao.tobytes() != bo.tobytes():
+                row[tendon] = False
+            elif len(a.sides) == 0:
+                row[tendon] = True
+            else:
+                row[tendon] = bool(np.all(np.sum(a.sides * b.sides, axis=1) > 0))
     return same
 
 
@@ -1254,7 +1308,7 @@ def _moment_arm_factors(ref: mujoco.MjModel, hinge: Mapping[int, float]) -> np.n
             continue
         wraps = [w for w in range(adr, adr + num) if ref.jnt_type[ref.wrap_objid[w]] == mujoco.mjtJoint.mjJNT_HINGE]
         weights = [abs(float(ref.wrap_prm[w])) for w in wraps]
-        if wraps and max(weights) < _ANGLE_COEF:
+        if wraps and 0 < max(weights) < _ANGLE_COEF:
             factors[tendon] = sum(c * hinge.get(int(ref.wrap_objid[w]), 1.0) for c, w in zip(weights, wraps)) / sum(weights)
     return factors
 
@@ -1297,7 +1351,9 @@ def _scale_muscles(
     ref_data: mujoco.MjData,
     data: mujoco.MjData,
     ratio: np.ndarray,
+    slide: Mapping[int, float],
     peak_force: np.ndarray,
+    moment_arm: np.ndarray,
 ) -> None:
     """Optimal fibre and tendon slack lengths follow the muscle-tendon length; peak force is kept."""
     for position, actuator in enumerate(spec.actuators):
@@ -1307,7 +1363,19 @@ def _scale_muscles(
         if not (is_muscle_gain or is_muscle_bias):
             continue
         if int(ref.actuator_trntype[i]) == int(mujoco.mjtTrn.mjTRN_TENDON):
-            r = ratio[ref.actuator_trnid[i, 0]]
+            t = ref.actuator_trnid[i, 0]
+            r = ratio[t]
+            if moment_arm[t] != 1.0:
+                # Fixed wrap coefficients are read-only. Gear scales muscle excursion and
+                # torque together without changing the shared tendon or its passive spring.
+                # Mixed slide and hinge paths cannot use one gear for both contributions.
+                start = ref.tendon_adr[t]
+                joints = ref.wrap_objid[start : start + ref.tendon_num[t]]
+                if np.all(ref.jnt_type[joints] == mujoco.mjtJoint.mjJNT_HINGE):
+                    r = moment_arm[t]
+                    actuator.gear[0] *= r
+        elif int(ref.actuator_trntype[i]) == int(mujoco.mjtTrn.mjTRN_JOINT):
+            r = slide.get(int(ref.actuator_trnid[i, 0]), 1.0)
         elif abs(ref_data.actuator_length[i]) > mujoco.mjMINVAL:
             r = data.actuator_length[i] / ref_data.actuator_length[i]
         else:
@@ -1333,6 +1401,8 @@ def _align_roots(spec: mujoco.MjSpec, ref: mujoco.MjModel, scaled: mujoco.MjMode
     ``qpos0``, so one offset for all of them would sink some into the floor.
     """
     keys, aligned = scaled.key_qpos.copy(), False
+    ref_data: mujoco.MjData | None = None
+    scaled_data: mujoco.MjData | None = None
     for joint in range(scaled.njnt):
         if int(scaled.jnt_type[joint]) != int(mujoco.mjtJoint.mjJNT_FREE):
             continue
@@ -1349,24 +1419,29 @@ def _align_roots(spec: mujoco.MjSpec, ref: mujoco.MjModel, scaled: mujoco.MjMode
         ]
         if not geoms:
             continue
-        lift = _lowest(ref, ref.qpos0, geoms) - _lowest(scaled, scaled.qpos0, geoms)
+        if ref_data is None:
+            ref_data = mujoco.MjData(ref)
+            scaled_data = mujoco.MjData(scaled)
+        lift = _lowest(ref, ref.qpos0, geoms, ref_data) - _lowest(scaled, scaled.qpos0, geoms, scaled_data)
         name = scaled.body(root).name
         body = spec.body(name) if name else spec.bodies[root]
         # qpos0 of a free joint is its body's pose, given in the parent frame.
-        offset = _frame_rot(spec, body.frame).T @ np.array([0.0, 0.0, lift])
+        offset = _frame_rot(body.frame).T @ np.array([0.0, 0.0, lift])
         body.pos = np.asarray(body.pos) + offset
         height = int(scaled.jnt_qposadr[joint]) + 2
         for k in range(scaled.nkey):
-            keys[k, height] += _lowest(ref, ref.key_qpos[k], geoms) - _lowest(scaled, scaled.key_qpos[k], geoms)
+            keys[k, height] += _lowest(ref, ref.key_qpos[k], geoms, ref_data) - _lowest(
+                scaled, scaled.key_qpos[k], geoms, scaled_data
+            )
         aligned = True
     if aligned:
         for key, qpos in zip(spec.keys, keys):
             key.qpos = qpos
 
 
-def _lowest(model: mujoco.MjModel, qpos: np.ndarray, geoms: Sequence[int]) -> float:
+def _lowest(model: mujoco.MjModel, qpos: np.ndarray, geoms: Sequence[int], data: mujoco.MjData | None = None) -> float:
     """World height of the lowest point of ``geoms`` in the pose ``qpos``."""
-    data = mujoco.MjData(model)
+    data = mujoco.MjData(model) if data is None else data
     data.qpos[:] = qpos
     mujoco.mj_kinematics(model, data)  # geom poses are all this needs
     return min(_geom_bottom(model, data, g) for g in geoms)

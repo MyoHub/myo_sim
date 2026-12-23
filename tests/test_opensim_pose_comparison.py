@@ -266,9 +266,9 @@ def test_root_height_regression_sees_unscaled_feet(reference: dict, monkeypatch:
     """The feet keep their nominal collision geoms; the calcaneus landmarks cannot see this."""
     scale_geom = scaling._scale_geom
 
-    def skip_feet(spec: Any, geom: Any, factors: np.ndarray) -> None:
+    def skip_feet(geom: Any, factors: np.ndarray) -> None:
         if not geom.parent.name.startswith(("calcn_", "toes_")):
-            scale_geom(spec, geom, factors)
+            scale_geom(geom, factors)
 
     monkeypatch.setattr(scaling, "_scale_geom", skip_feet)
     case = "anisotropic_volume"
