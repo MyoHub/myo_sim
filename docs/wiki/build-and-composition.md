@@ -32,6 +32,8 @@ This generates:
 
 Generation writes sanitized `MjSpec.to_xml()` output after compiling each spec once for validation. Treat these XML files as generated snapshots for GUI viewing and compatibility; source edits belong in component XML files and `compose.py`.
 
+Exports use forward slashes for mesh and texture directories. These directories are relative to the exported XML when the paths share a drive on Windows or when exporting on POSIX. Exports across Windows drives use absolute asset directories.
+
 When exported attachment defaults overlap, generation writes the compiled geom
 materials and site visibility groups explicitly, alongside collision flags. This
 keeps distinct left/right materials and attachment marker groups when the XML is reloaded.

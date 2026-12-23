@@ -122,6 +122,16 @@ def test_generate_xml_files_writes_base_model_outputs(tmp_path, monkeypatch):
         assert 'texturedir="' in source
 
 
+def test_generated_xml_uses_portable_relative_asset_paths(tmp_path: Path) -> None:
+    assets = tmp_path / "model files" / "assets"
+    output = tmp_path / "export" / "model.xml"
+    with patch.object(compose, "ROOT", assets):
+        compose.write_spec_xml(mujoco.MjSpec(), output)
+
+    compiler = ET.parse(output).getroot().find("compiler")
+    assert compiler.get("meshdir") == compiler.get("texturedir") == "../model files/assets"
+
+
 def test_generated_xml_supports_assets_on_another_drive(tmp_path: Path) -> None:
     spec = compose.build_spec("myoarm_r")
     output = tmp_path / "arm.xml"
