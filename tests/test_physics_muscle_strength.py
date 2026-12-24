@@ -412,3 +412,50 @@ def test_supported_stateless_terms_match_direct_actuation(lower: float, upper: f
         data.ctrl[:] = activation
         mujoco.mj_forward(model, data)
         assert activation * active[0] + passive[0] + joints == pytest.approx(data.qfrc_actuator[0])
+
+
+def test_selected_scaling_preserves_other_parameters_and_automatic_force() -> None:
+    model = _spec().compile()
+    gain, bias = model.actuator_gainprm.copy(), model.actuator_biasprm.copy()
+    scale_muscle_strength(model, 2.0, muscles=["explicit"])
+    np.testing.assert_array_equal(model.actuator_gainprm[0], gain[0])
+    np.testing.assert_array_equal(model.actuator_biasprm[0], bias[0])
+    assert model.actuator_gainprm[0, 2] < 0
+    assert model.actuator_gainprm[1, 2] == 160
+    assert model.actuator_biasprm[1, 2] == 160
+    model.actuator_biastype[1] = mujoco.mjtBias.mjBIAS_NONE
+    bias = model.actuator_biasprm.copy()
+    scale_muscle_strength(model, 2.0, muscles=["explicit"])
+    np.testing.assert_array_equal(model.actuator_biasprm, bias)
+    assert model.actuator_gainprm[1, 2] == 320
+
+
+def test_selected_scaling_matches_between_model_and_spec_and_validates_only_selected() -> None:
+    spec = _spec()
+    original = spec.copy().compile()
+    scaled = copy.deepcopy(original)
+    factors = np.array([np.nan, 1.5, np.nan])
+    scale_muscle_strength(scaled, factors, muscles=["explicit"])
+    scale_muscle_strength_spec(spec, factors, muscles=["explicit"])
+    from_spec = spec.compile()
+    for angle in (0.1, 1.2):
+        expected = _forces(original, angle, 1.0) * np.array([1.0, 1.5, 1.0])
+        np.testing.assert_allclose(_forces(scaled, angle, 1.0), expected, rtol=1e-12)
+        np.testing.assert_allclose(_forces(from_spec, angle, 1.0), expected, rtol=1e-12)
+    np.testing.assert_array_equal(from_spec.actuator_gainprm[[0, 2]], original.actuator_gainprm[[0, 2]])
+    with pytest.raises(ValueError, match="positive and finite"):
+        scale_muscle_strength(scaled, factors, muscles=["automatic"])
+
+
+@pytest.mark.parametrize("muscles", [["missing"], ["explicit\x00typo"], ["explicit", "explicit"], ["motor"], "explicit"])
+def test_invalid_muscle_selection_is_transactional(muscles: list[str] | str) -> None:
+    spec = _spec()
+    model = spec.copy().compile()
+    gain, bias, text = model.actuator_gainprm.copy(), model.actuator_biasprm.copy(), spec.to_xml()
+    with pytest.raises(ValueError, match="muscle"):
+        scale_muscle_strength(model, 2.0, muscles=muscles)
+    with pytest.raises(ValueError, match="muscle"):
+        scale_muscle_strength_spec(spec, 2.0, muscles=muscles)
+    np.testing.assert_array_equal(model.actuator_gainprm, gain)
+    np.testing.assert_array_equal(model.actuator_biasprm, bias)
+    assert spec.to_xml() == text

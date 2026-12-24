@@ -70,3 +70,14 @@ def test_strip_muscles_for_joint_torque_sim_preserves_kinematics_and_couplings()
     # Independent 1-DOF joints receive direct unit-gear joint motors (27 = 38 total - 11 coupled).
     assert stripped.nu == 27
     assert np.all(stripped.actuator_trntype == mujoco.mjtTrn.mjTRN_JOINT)
+
+
+def test_strip_muscles_removes_tendon_equalities_and_sensors() -> None:
+    spec = mujoco.MjSpec.from_string("""<mujoco><worldbody>
+      <body><joint name="j"/><geom size=".1"/><site name="a"/></body><site name="b" pos="0 0 1"/></worldbody>
+      <tendon><spatial name="t"><site site="a"/><site site="b"/></spatial></tendon>
+      <equality><tendon tendon1="t"/></equality>
+      <actuator><muscle name="m" tendon="t" lengthrange="0 1"/></actuator>
+      <sensor><tendonpos tendon="t"/><actuatorfrc actuator="m"/><jointpos joint="j"/></sensor></mujoco>""")
+    model = strip_muscles_for_joint_torque_sim(spec).compile()
+    assert (model.ntendon, model.neq, model.nsensor, model.nu) == (0, 0, 1, 1)

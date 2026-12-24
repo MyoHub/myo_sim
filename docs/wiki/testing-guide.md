@@ -16,10 +16,12 @@ Map of the test suite for agents working in `myo_sim`.
 | `test_xml_inertia_precision.py` | Edited planar inertias roundtrip without balancing; native frames and body order are retained | After serializer changes |
 | `test_contact_paths.py` | Contacts are centralized in `contacts/`, not embedded in `assets/` | After XML or `compose.py` changes |
 | `test_sensor_includes.py` | `add_sensors` imports the supported sensor tags as native MJCF does and rejects any other tag without adding a sensor | After `build/utils.py` sensor changes |
+| `test_wrap_side_sites.py` | `TMAJ`, `LAT2` and `SUP` keep their MuJoCo 3 lengths on every supported MuJoCo | After arm wrap changes or a MuJoCo update |
 | `test_mirror_symmetry.py` | Body positions and joint axes are bilateral reflections across the sagittal plane | After arm chain or mirror rule changes |
 | `test_chest_ownership.py` | `chest_r` in torso chain, not arm chain; no `chest_l` in bilateral models; `chest_r` stays massless and `myofullbody` totals ~84.3 kg | After chain XML changes |
-| `test_mass_convention.py` | `myofullbody` total mass and inertia sanity, only attachment frames massless and the head holds about 6.9 % of body mass | After mass, inertia or head/torso changes |
-| `test_physics_muscle_strength.py` | Active/passive force scaling, automatic force resolution, spec equivalence, coupled MVC torque probes and bounded strength calibration | After strength-transform or MVC-calibration changes |
+| `test_markersets.py` | Every marker-set overlay in `models/markersets/` is valid MJCF with confidence classes, builds on `myofullbody` and is left/right symmetric; missing bodies raise or are skipped | After marker-set, site or chain changes |
+| `test_markerset_ik.py` | Inverse kinematics with native primitives (mocap targets plus `connect` equalities on the marker sites) recovers a known whole-body pose from each marker set: marker RMS below 3 mm, observed main joints within 2 degrees | After marker-set, joint or coupling changes |
+| `test_physics_muscle_strength.py` | Active/passive force scaling, selected-muscle scaling, automatic force resolution, spec equivalence, coupled MVC torque probes and bounded strength calibration | After strength-transform or MVC-calibration changes |
 | `test_physics_body_mass.py` | Selected mass modes, native refreshed constants, automatic-force preservation and input ownership | After mass-transform changes |
 | `test_physics_activation_dynamics.py` | `mjDYN_MUSCLE` rise/relaxation time-constant scaling, spec equivalence, ODE trajectory response and input validation | After activation-dynamics changes |
 | `test_physics_joint_mechanics.py` | Independent 1-DOF joint damping/stiffness/ROM copy transforms, `mjEQ_JOINT` exclusion, automatic-force preservation and input ownership | After joint-mechanics changes |
@@ -29,6 +31,7 @@ Map of the test suite for agents working in `myo_sim`.
 | `test_leg_muscle_symmetry.py` | Leg muscle moment arms are symmetric between left and right | After `myolegs` XML changes |
 | `test_torso_muscle_symmetry.py` | Torso muscle moment arms are symmetric between left and right | After `myotorso` XML changes |
 | `test_scaling.py` | `scale_spec` rules on synthetic specs, `myolegs` and `myofullbody`: exact similarity, per-axis factors, refusals, couplings, ties, keyframes, OpenSim files, point fits, refit, checks | After `scaling*.py` or `opensim_scales.py` changes, and after adding bodies, joints or tendon types |
+| `test_scaling_ball.py`, `test_scaling_fixed_muscle.py`, `test_scaling_refit.py`, `test_scaling_validation.py` | Ball-joint moment arms, muscles on fixed tendons, the wrap paths the refit compares, and inputs the checks refuse | After `scaling*.py` changes |
 | `test_scale_groups.py` | `default_scale_groups` and `inherited_scales` on a synthetic tree, `myolegs` and `myofullbody` | After changes to the groups or to body-tree inheritance in `scaling.py` |
 | `test_opensim_comparison.py` | `scale_spec` on `myolegs` against stored OpenSim `ModelScaler` results on Rajagopal2016 (no OpenSim needed), with mutation checks of the bounds | After scaling or leg geometry changes; regenerate the reference with `scripts/validate_opensim_scaling.py` only if OpenSim's side changes |
 | `test_opensim_pose_comparison.py` | The same over a pose grid: moment arms, fibre length, tendon force and torque of six leg muscles, joint centres and sole points against a stored OpenSim half, with mutation checks of the bounds and a self-regression of the myo_sim half; per-body mass and inertia ratios against OpenSim, the affine inertia rule, and the root and torso axis mapping | After scaling or leg geometry changes; run `scripts/validate_opensim_scaling.py --refresh-myo-sim` after a deliberate change on the myo_sim side |
@@ -39,16 +42,20 @@ Map of the test suite for agents working in `myo_sim`.
 | `test_warp_version_warning.py` | `load_spec()` warns once when mujoco-warp < 3.16 is installed and the model has arm or hand tendons; silent otherwise |
 | `test_postures.py` | The posture keyframes: JSON matches its script, couplings hold, only the feet touch at t = 0, joint speeds over 50 ms, muscle lengths, attach and spec editing, with `qpos0` as negative control | After joint, coupling, contact or `compose.py` changes |
 | `test_equivalence.py` | `myofullbody` joint and actuator counts match musclemimic reference spec | Manual only — needs musclemimic reference values |
-| `test_bimanual_muscle_symmetry.py` | Bimanual arm muscle moment arms are symmetric | Manual only |
+| `test_bimanual_muscle_symmetry.py` | Bimanual arm muscle moment arms are symmetric | After arm XML changes; slow, so only CI runs it by default |
 
 ## Fast Gate (Run Before Every PR)
 
 CI installs the locked development environment, then overrides MuJoCo with the
-matrix's floor or newest supported release (`>=3.11,<4`). Its version report and
+matrix's floor or newest supported release (`>=3.11,<4.3`). Its version report and
 pytest commands use `uv run --no-sync` so uv does not restore the locked MuJoCo
 version before the checks. Keep that flag on commands after the matrix override.
 
-Run this before opening or updating a PR. It skips the two manual-only tests:
+The `optional-backends` job runs the `test_physics_*` and `test_torch_*` files with
+PyTorch (CPU) and JAX installed. The other jobs skip the tests that need them. No CI
+job has a GPU, so the CUDA cases run only locally.
+
+Run this before opening or updating a PR. It skips the manual-only `test_equivalence.py` and the slow bimanual symmetry test, which CI runs:
 
 ```bash
 uv run pytest tests/ -x -n auto \

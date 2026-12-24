@@ -32,6 +32,8 @@ This generates:
 
 Generation writes sanitized `MjSpec.to_xml()` output after compiling each spec once for validation. Treat these XML files as generated snapshots for GUI viewing and compatibility; source edits belong in component XML files and `compose.py`.
 
+Exports use forward slashes for mesh and texture directories. These directories are relative to the exported XML when the paths share a drive on Windows or when exporting on POSIX. Exports across Windows drives use absolute asset directories.
+
 When exported attachment defaults overlap, generation writes the compiled geom
 materials and site visibility groups explicitly, alongside collision flags. This
 keeps distinct left/right materials and attachment marker groups when the XML is reloaded.
@@ -88,7 +90,7 @@ estimate or a validation of every scaling rule.
 | `myohand_r` | `RIGHT_HAND` | Passive torso scaffold + right hand (pruned from right arm) |
 | `myohands` | `BOTH_HANDS` | Passive torso scaffold + right hand + mirrored left hand |
 | `myolegs` | `LEGS_BODY` | Passive anatomical torso scaffold + legs |
-| `myolegs26` | `LEGS26_BODY` | Passive anatomical torso scaffold + reduced 26-muscle legs (see [MyoLeg26](../../myo_sim/models/leg/README.md#myoleg26-reduced-26-muscle-legs-only)) |
+| `myolegs26` | `LEGS26_BODY` | Passive anatomical torso scaffold + reduced 26-muscle legs (see [MyoLeg26](../../myo_sim/models/leg/README.md#myoleg26-reduced-26-muscle-legs--passive-torso)) |
 | `myolegs_abdomen` | `LEGS_ABDOMEN` | Minimal abdomen scaffold + legs; free-floating root |
 | `myofullbody` | `FULLBODY` | Full body: torso + mirrored arms + legs; free-floating root |
 
@@ -163,7 +165,7 @@ Use this for right-arm and legs, where the component files are already right-sid
 
 ### `build_mirrored_child_xml(...)`
 
-Same as `build_child_xml_from_components` but applies `mirror_element()` to every element before appending. Use this to produce the left-arm XML from the right-arm source files. All name references, positions, axes, and quaternions are transformed according to the provided `MirrorRules`.
+Same as `build_child_xml_from_components` but applies `mirror_element()` to every element before appending. Use this to produce the left-arm XML from the right-arm source files. The builder mirrors the names of default classes defined by the child and updates its `class` and `childclass` references. For example, the left arm uses `myoarm_l`. The `main` class and names in `common_names` stay shared. All name references, positions, axes, and quaternions are transformed according to the provided `MirrorRules`.
 
 ### `MirrorRules`
 

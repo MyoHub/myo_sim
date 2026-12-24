@@ -64,9 +64,15 @@ def read_opensim_scales(path: str | os.PathLike[str]) -> dict[str, np.ndarray]:
 
     Returns:
         The factors of each segment, along OpenSim's axes.
+
+    Raises:
+        ValueError: If the file is neither.
     """
     root = ET.parse(path).getroot()
-    return _scale_set(root) or _model_scales(root)
+    scales = _scale_set(root) or _model_scales(root)
+    if not scales and "ScaleSet" not in (root.tag, *(child.tag for child in root)):
+        raise ValueError(f"{os.fspath(path)} has no scale factors: pass a ScaleSet or the .osim model the Scale Tool wrote.")
+    return scales
 
 
 def opensim_body_factors(
@@ -83,11 +89,13 @@ def opensim_body_factors(
         those left unscaled), and the file's segments that this model does not have.
 
     Raises:
-        ValueError: If no segment mapping fits this model.
+        ValueError: If no segment mapping fits this model, or the file has no segment of it.
     """
     segments = _segments_for(spec)
     scales = read_opensim_scales(path)
     ignored = sorted(set(scales) - set(segments))
+    if scales and len(ignored) == len(scales):
+        raise ValueError(f"No segment of the OpenSim file is in this model: {ignored}")
     return _body_factors(spec, scales, segments), {b for bodies, _ in segments.values() for b in bodies}, ignored
 
 
@@ -100,7 +108,11 @@ def _segments_for(spec: mujoco.MjSpec) -> _Segments:
         table = _STANDALONE_LEG_SEGMENTS
     else:
         raise ValueError("No OpenSim segment mapping fits this model; pass per-body factors instead.")
-    return {segment: (bodies, axes) for segment, (bodies, axes) in table.items() if set(bodies) <= names}
+    return {
+        segment: (present, axes)
+        for segment, (bodies, axes) in table.items()
+        if (present := tuple(b for b in bodies if b in names))
+    }
 
 
 def _scale_set(root: ET.Element) -> dict[str, np.ndarray]:
@@ -117,9 +129,17 @@ def _scale_set(root: ET.Element) -> dict[str, np.ndarray]:
 def _model_scales(root: ET.Element) -> dict[str, np.ndarray]:
     scales = {}
     for body in root.iter("Body"):
-        name, factors = body.get("name"), body.find(".//scale_factors")
-        if name and factors is not None and factors.text:
-            scales[name] = np.array(factors.text.split(), dtype=float)
+        name = body.get("name")
+        if not name:
+            continue
+        # OpenSim 4: the attached geometries; FrameGeometry holds the size of the drawn frame axes (0.2).
+        # OpenSim 3: the body's VisibleObject.
+        found = body.findall("./attached_geometry/*/scale_factors") or body.findall("./VisibleObject/scale_factors")
+        values = {tuple(map(float, f.text.split())) for f in found if f.text and f.text.strip()}
+        if len(values) > 1:
+            raise ValueError(f"Body {name!r} has geometries with different scale factors: {sorted(values)}.")
+        if values:
+            scales[name] = np.array(values.pop())
     return scales
 
 
@@ -144,7 +164,7 @@ def _body_factors(spec: mujoco.MjSpec, scales: dict[str, np.ndarray], segments: 
     for body in spec.bodies[1:]:
         ancestor, rot = body, np.eye(3)
         while ancestor.name not in starts and ancestor.parent is not None:
-            rot = _frame_rot(spec, ancestor.frame) @ _rot(_quat(spec, ancestor)) @ rot
+            rot = _frame_rot(ancestor.frame) @ _rot(_quat(ancestor)) @ rot
             ancestor = ancestor.parent
         if ancestor.name in starts:
             if not body.name:

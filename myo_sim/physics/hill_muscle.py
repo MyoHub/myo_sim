@@ -25,6 +25,7 @@ from typing import Any
 import mujoco
 import numpy as np
 
+from myo_sim.build.spec_edit import delete_actuator, delete_tendon
 from myo_sim.physics._optional import require
 
 MJ_MINVAL = 1e-15
@@ -320,7 +321,8 @@ def strip_muscles_for_joint_torque_sim(
 
     Preserves all bodies, inertias, geoms, sites, contacts, and ``mjEQ_JOINT``
     quartic couplings while removing ``<tendon>`` and muscle ``<actuator>`` elements
-    rejected by joint-only rigid parsers (such as ``genesis.utils.mjcf``). When
+    rejected by joint-only rigid parsers (such as ``genesis.utils.mjcf``), together with
+    the tendon equalities and the sensors that refer to them. When
     ``add_joint_motors=True``, adds one unit-gear direct motor per independent 1-DOF
     joint so parsers expecting 1-to-1 joint actuation succeed cleanly.
     """
@@ -332,9 +334,9 @@ def strip_muscles_for_joint_torque_sim(
             coupled_dep_jnt_names.add(eq.name1)
 
     for act in list(out.actuators):
-        out.delete(act)
+        delete_actuator(out, act)
     for ten in list(out.tendons):
-        out.delete(ten)
+        delete_tendon(out, ten)
 
     if add_joint_motors:
         for jid in range(probe.njnt):

@@ -2,10 +2,39 @@
 
 Append-only maintenance log, most recent first.
 
+## 2026-12-23 Optional motion-capture marker sets
+Changed: myo_sim/markersets/__init__.py, myo_sim/models/markersets/, tests/test_markersets.py, tests/test_markerset_ik.py, docs/wiki/repository-map.md, docs/wiki/testing-guide.md, CHANGELOG.md
+Why: fitting motion capture needs the common marker sets as model sites. Fitting markers to recorded data belongs in MyoSuite, so only the resulting positions are kept here.
+
+## 2026-12-23 PyTorch and JAX tests in CI
+Changed: .github/workflows/ci.yml, docs/wiki/testing-guide.md
+Why: no CI job installed PyTorch or JAX, so every test of those backends was skipped.
+
+## 2026-12-23 Release preparation for 0.3.0
+Changed: CHANGELOG.md, README.md, AGENTS.md, CONTRIBUTING.md, .gitignore, docs/wiki/build-and-composition.md, docs/wiki/repository-map.md, docs/wiki/testing-guide.md
+Why: the changelog missed merged changes, some links were dead or did not work on PyPI, and three statements no longer matched the code.
+
+## 2026-12-23 Head and trunk mass held for 1.0.0
+Changed: myo_sim/models/head/assets/myohead_rigid_chain.xml, myo_sim/models/torso/assets/myotorso_chain.xml, myo_sim/build/mass.py, tests/test_mass_convention.py, tests/data/opensim_scaling/pose_reference.json, docs/wiki/testing-guide.md, CHANGELOG.md
+Why: 0.3.0 keeps the head and torso masses of 0.2.5. Reverts b027257; revert this commit to bring the change back for 1.0.0.
+
+## 2026-12-22 Scaling fixes and the supported use
+Changed: myo_sim/scaling.py, myo_sim/scaling_checks.py, myo_sim/opensim_scales.py, tests/test_scaling*.py, tests/test_scale_groups.py, tests/test_opensim_pose_comparison.py, docs/wiki/model-scaling.md, docs/wiki/testing-guide.md, README.md, CHANGELOG.md
+Why: slide-joint muscles, box and ellipsoid `fromto` shapes, inherited vectors, muscles on fixed hinge tendons, chained tendon ties, relative mesh paths and OpenSim 4 files scaled wrongly or failed, and unknown names or empty files passed without an error. Uniform scaling is documented as the supported use.
+
 ## 2026-12-21 Share dependency cleanup when pruning hands
 
 Changed: myo_sim/build/hand.py, myo_sim/build/spec_edit.py, tests/test_spec_edit.py, docs/wiki/build-and-composition.md
 Why: Pruning could leave sensors and equalities pointing to removed elements or names that changed when adding side suffixes.
+
+## 2026-12-21 Portable relative asset paths in XML exports
+
+Changed: myo_sim/build/compose.py, tests/test_build_registry.py, docs/wiki/build-and-composition.md
+Why: Windows relative asset paths used backslashes, which are not path separators on POSIX.
+
+## 2026-12-18 Mirrored arm and hand default classes
+Changed: myo_sim/build/utils.py, tests/test_build_utils.py, tests/test_build_registry.py, CHANGELOG.md, docs/wiki/build-and-composition.md
+Why: Bilateral models emitted duplicate default classes when both sides used the same local names.
 
 ## 2026-12-15 Retain independent equalities during unnamed deletions
 
@@ -26,6 +55,10 @@ Why: MuJoCo needs absolute mesh and texture directories when the output and mode
 ## 2026-11-23 - OpenSim comparison: mass, inertia and axis-mapping tests from MyoSuite #564
 Changed: tests/test_opensim_pose_comparison.py, docs/wiki/testing-guide.md, docs/wiki/log.md
 Why: MyoSuite #564 checked per-body mass and inertia ratios against OpenSim (including the preserved-mass cases), the affine inertia rule (probe and MyoLeg bodies) and the root and torso axis mapping; the comparison tests here did not.
+
+## 2026-11-23 Select muscles when scaling strength
+Changed: myo_sim/physics/muscle_strength.py, tests/test_physics_muscle_strength.py, docs/wiki/model-parameters.md, docs/wiki/testing-guide.md, CHANGELOG.md, docs/wiki/log.md
+Why: Scaling a muscle group should preserve automatic force settings on unselected actuators.
 
 ## 2026-11-23 — Scale groups and scale inheritance
 Changed: myo_sim/scaling.py, myo_sim/__init__.py, tests/test_scale_groups.py, docs/wiki/model-scaling.md, docs/wiki/testing-guide.md, docs/wiki/log.md, CHANGELOG.md

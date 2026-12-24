@@ -1,6 +1,6 @@
 # AGENTS.md
 
-`myo_sim` is a packaged library of MuJoCo musculoskeletal XML model definitions used by [MyoSuite](https://github.com/facebookresearch/myoSuite).
+`myo_sim` is a packaged library of MuJoCo musculoskeletal XML model definitions used by [MyoSuite](https://github.com/MyoHub/myosuite).
 
 Read `docs/wiki/index.md` before making any substantial change.
 
@@ -21,6 +21,10 @@ cd tests && uv run python debug_muscle_leg.py
 cd tests && uv run python debug_muscle_torso.py
 cd tests && uv run python debug_muscle_bimanual.py
 ```
+
+## Review
+
+Review rules and the `myo_sim` / MyoSuite ownership split are in [REVIEW.md](REVIEW.md). Read it before writing or reviewing code.
 
 ## Commits
 
