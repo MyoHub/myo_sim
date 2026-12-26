@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import mujoco
+import pytest
 
 import myo_sim
+from myo_sim.build.hand import prune_arm_spec_to_hand
 from myo_sim.build.spec_edit import delete_joint, delete_tendon, immobilize_subtree
 
 XML = """
@@ -166,3 +168,87 @@ def test_immobilize_hand_of_composed_arm() -> None:
     assert len(removed) == len(set(removed))
     for joint in removed:
         assert mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, joint) < 0
+
+
+@pytest.mark.parametrize(("side", "copied"), [("r", False), ("l", True)])
+def test_hand_pruning_removes_dependencies_and_preserves_unrelated_elements(side: str, copied: bool) -> None:
+    proximal = f"elbow_flexion_{side}"
+    unused_tendon = "wrist" if copied else "unused_tendon"
+    spec = mujoco.MjSpec.from_string(f"""
+    <mujoco>
+      <worldbody>
+        <site name="origin" pos="0 .1 0"/>
+        <body name="{proximal}"><joint name="{proximal}"/><geom size=".1"/>
+          <body name="wrist" pos="0 0 .2">
+            <joint name="wrist"/><joint name="mate" axis="0 1 0"/>
+            <geom size=".1"/><site name="endpoint" pos=".1 0 0"/><site name="mate_endpoint" pos="-.1 0 0"/>
+          </body>
+        </body>
+      </worldbody>
+      <tendon>
+        <fixed name="elbow_tendon"><joint joint="{proximal}" coef="1"/></fixed>
+        <fixed name="{unused_tendon}"><joint joint="wrist" coef="1"/></fixed>
+        <spatial name="kept_tendon"><site site="origin"/><site site="endpoint"/></spatial>
+        <spatial name="mate_tendon"><site site="origin"/><site site="mate_endpoint"/></spatial>
+      </tendon>
+      <actuator>
+        <motor name="ECRL" tendon="elbow_tendon"/>
+        <motor name="unused_actuator" tendon="{unused_tendon}"/>
+        <motor name="FCR" tendon="kept_tendon"/>
+        <motor name="FCU" tendon="mate_tendon"/>
+        <motor name="ECRB" joint="wrist"/>
+      </actuator>
+      <equality>
+        <weld name="keep_body_weld" body1="{proximal}"/>
+        <weld name="keep_wrist_body_weld" body1="wrist"/>
+        <joint name="remove_elbow_equality" joint1="{proximal}"/>
+        <joint name="keep_wrist_equality" joint1="wrist" joint2="mate"/>
+        <tendon name="keep_tendon_equality" tendon1="kept_tendon" tendon2="mate_tendon"/>
+      </equality>
+      <sensor>
+        <jointpos name="elbow_position" joint="{proximal}"/>
+        <tendonpos name="elbow_length" tendon="elbow_tendon"/>
+        <actuatorfrc name="elbow_force" actuator="ECRL"/>
+        <tendonpos name="unused_length" tendon="{unused_tendon}"/>
+        <actuatorfrc name="unused_force" actuator="unused_actuator"/>
+        <jointpos name="wrist_position" joint="wrist"/>
+        <tendonpos name="wrist_length" tendon="kept_tendon"/>
+        <actuatorfrc name="wrist_force" actuator="FCR"/>
+        <framepos name="wrist_body_position" objtype="body" objname="wrist" reftype="body" refname="{proximal}"/>
+      </sensor>
+    </mujoco>
+    """)
+    assert (spec.compile().nu, len(spec.sensors)) == (5, 9)
+    if copied:
+        spec = spec.copy()
+
+    prune_arm_spec_to_hand(spec, side)
+
+    model = spec.compile()
+    wrist = f"wrist_{side}"
+    kept_tendon = f"kept_tendon_{side}"
+    kept_actuator = f"FCR_{side}"
+    assert _names(spec) == {
+        "joints": {wrist, f"mate_{side}"},
+        "tendons": {kept_tendon, f"mate_tendon_{side}"},
+        "actuators": {kept_actuator, f"FCU_{side}", f"ECRB_{side}"},
+        "sensors": {"wrist_position", "wrist_length", "wrist_force", "wrist_body_position"},
+    }
+    assert {sensor.name: sensor.objname for sensor in spec.sensors} == {
+        "wrist_position": wrist,
+        "wrist_length": kept_tendon,
+        "wrist_force": kept_actuator,
+        "wrist_body_position": "wrist",
+    }
+    assert spec.sensor("wrist_body_position").refname == proximal
+    assert {e.name: e.name1 for e in spec.equalities} == {
+        "keep_body_weld": proximal,
+        "keep_wrist_body_weld": "wrist",
+        "keep_wrist_equality": wrist,
+        "keep_tendon_equality": kept_tendon,
+    }
+    assert spec.equality("keep_wrist_equality").name2 == f"mate_{side}"
+    assert spec.equality("keep_tendon_equality").name2 == f"mate_tendon_{side}"
+    assert spec.actuator(kept_actuator).target == kept_tendon
+    assert spec.actuator(f"ECRB_{side}").target == wrist
+    assert (model.nsensor, model.neq) == (4, 4)
