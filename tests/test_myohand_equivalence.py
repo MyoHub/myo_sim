@@ -13,6 +13,7 @@ before anything reaches a downstream policy.
 """
 
 import os
+import signal
 import subprocess
 import sys
 
@@ -21,7 +22,7 @@ import numpy as np
 import pytest
 
 import myo_sim
-from myo_sim.build.compose import build_right_hand_from_arm_spec
+from myo_sim.build.compose import build_left_hand_from_arm_spec, build_right_hand_from_arm_spec
 
 
 def _joint_names(m: mujoco.MjModel) -> list[str]:
@@ -68,15 +69,16 @@ def test_hand_does_not_depend_on_the_cpu():
     code = (
         "import numpy as np\n"
         "from myo_sim import model_digest\n"
-        "from myo_sim.build.compose import build_right_hand_from_arm_spec\n"
+        "from myo_sim.build.compose import build_left_hand_from_arm_spec, build_right_hand_from_arm_spec\n"
         "print([(m.T @ m[0]).tolist() for m in np.random.default_rng(0).random((100, 3, 3))])\n"
-        "print(model_digest(build_right_hand_from_arm_spec().compile()))"
+        "hands = build_left_hand_from_arm_spec(), build_right_hand_from_arm_spec()\n"
+        "print([model_digest(hand.compile()) for hand in hands])"
     )
     products, digests = set(), set()
     for core in ("Haswell", "SkylakeX"):
         env = {**os.environ, "OPENBLAS_CORETYPE": core}
         result = subprocess.run([sys.executable, "-c", code], env=env, text=True, capture_output=True)
-        if result.returncode not in (0, 1):  # Illegal instruction.
+        if result.returncode in (-signal.SIGILL, 0xC000001D):  # Illegal instruction on POSIX and on Windows.
             pytest.skip(f"this CPU cannot run numpy's {core} kernel")
         result.check_returncode()
         product, digest = result.stdout.splitlines()[-2:]
@@ -85,6 +87,12 @@ def test_hand_does_not_depend_on_the_cpu():
     if len(products) == 1:
         pytest.skip("numpy uses the same kernel for both settings")
     assert len(digests) == 1
+
+
+def test_left_hand_body_positions_have_no_negative_zeros():
+    """``model_digest`` tells -0.0 from 0.0, although both are the same position."""
+    pos = build_left_hand_from_arm_spec().compile().body_pos
+    assert not np.signbit(pos[pos == 0]).any()
 
 
 def test_joint_ranges_match(hand_only, hand_with_torso):

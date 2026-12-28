@@ -142,7 +142,7 @@ def rotate_by_inverse_quaternion(quaternion: np.ndarray, vector: np.ndarray) -> 
     matrix, result = np.zeros(9), np.zeros(3)
     mujoco.mju_quat2Mat(matrix, quaternion)
     mujoco.mju_mulMatTVec3(result, matrix, vector)  # numpy's product rounds differently with AVX-512
-    return result
+    return result + 0.0  # turns -0.0 into 0.0, which model_digest tells apart
 
 
 def named_body_names(spec: object) -> list[str]:
