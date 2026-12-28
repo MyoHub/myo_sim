@@ -12,6 +12,10 @@ if the arm XML changes in a way that breaks hand kinematics, these fail
 before anything reaches a downstream policy.
 """
 
+import os
+import subprocess
+import sys
+
 import mujoco
 import numpy as np
 import pytest
@@ -57,6 +61,30 @@ def test_joint_names_match(hand_only, hand_with_torso):
 
 def test_actuator_names_match(hand_only, hand_with_torso):
     assert _actuator_names(hand_only) == _actuator_names(hand_with_torso)
+
+
+def test_hand_does_not_depend_on_the_cpu():
+    """numpy's OpenBLAS has other kernels for CPUs with AVX-512 (SkylakeX), which round differently."""
+    code = (
+        "import numpy as np\n"
+        "from myo_sim import model_digest\n"
+        "from myo_sim.build.compose import build_right_hand_from_arm_spec\n"
+        "print([(m.T @ m[0]).tolist() for m in np.random.default_rng(0).random((100, 3, 3))])\n"
+        "print(model_digest(build_right_hand_from_arm_spec().compile()))"
+    )
+    products, digests = set(), set()
+    for core in ("Haswell", "SkylakeX"):
+        env = {**os.environ, "OPENBLAS_CORETYPE": core}
+        result = subprocess.run([sys.executable, "-c", code], env=env, text=True, capture_output=True)
+        if result.returncode not in (0, 1):  # Illegal instruction.
+            pytest.skip(f"this CPU cannot run numpy's {core} kernel")
+        result.check_returncode()
+        product, digest = result.stdout.splitlines()[-2:]
+        products.add(product)
+        digests.add(digest)
+    if len(products) == 1:
+        pytest.skip("numpy uses the same kernel for both settings")
+    assert len(digests) == 1
 
 
 def test_joint_ranges_match(hand_only, hand_with_torso):

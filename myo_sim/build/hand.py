@@ -139,9 +139,10 @@ def quaternion_multiply(left: np.ndarray, right: np.ndarray) -> np.ndarray:
 
 
 def rotate_by_inverse_quaternion(quaternion: np.ndarray, vector: np.ndarray) -> np.ndarray:
-    matrix = np.zeros(9)
+    matrix, result = np.zeros(9), np.zeros(3)
     mujoco.mju_quat2Mat(matrix, quaternion)
-    return matrix.reshape(3, 3).T @ vector
+    mujoco.mju_mulMatTVec3(result, matrix, vector)  # numpy's product rounds differently with AVX-512
+    return result
 
 
 def named_body_names(spec: object) -> list[str]:
