@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, ItemsView, Iterator
 from pathlib import Path
 
 import mujoco
@@ -1246,6 +1246,31 @@ def test_site_anchored_weld_follows_its_sites() -> None:
       <site name="w" pos=".1 0 0"/></worldbody><equality><weld site1="s" site2="w"/></equality></mujoco>"""
     model = scale_spec(mujoco.MjSpec.from_string(xml), {"a": 2}).compile()
     np.testing.assert_allclose(model.site("s").pos, [0.2, 0, 0])
+
+
+@pytest.mark.parametrize("scaled", [scale_spec, scale_report])
+def test_one_number_for_scales_is_a_type_error(scaled: Callable) -> None:
+    with pytest.raises(TypeError, match="not float.*inherited_scales"):
+        scaled(_leg(), 0.9)
+
+
+def test_scales_may_be_mapping_like() -> None:
+    """An ``ml_collections.ConfigDict`` has ``items`` and iterates over its keys, but is no ``Mapping``."""
+
+    class Config:
+        def __init__(self, scales: dict) -> None:
+            self.scales = scales
+
+        def __iter__(self) -> Iterator[str]:
+            return iter(self.scales)
+
+        def items(self) -> ItemsView:
+            return self.scales.items()
+
+    scales = dict.fromkeys(filter(None, _names(_leg())), 1.1)
+    models = [scale_spec(_leg(), given).compile() for given in (scales, Config(scales))]
+    np.testing.assert_array_equal(models[0].body_pos, models[1].body_pos)
+    assert models[0].body_mass.sum() > _leg().compile().body_mass.sum()
 
 
 def test_unknown_bodies_and_bad_values_are_refused() -> None:
