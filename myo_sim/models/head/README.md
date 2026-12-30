@@ -6,10 +6,10 @@ A simplified rigid kinematic head-and-neck model (no muscle actuators) derived f
 
 | Property | Value |
 |---|---|
-| Degrees of freedom | 2 |
+| Degrees of freedom | 0 |
 | Actuators (muscles) | 0 — rigid kinematic scaffold only |
 | Body segments | neck, head |
-| Primary joints | neck_rotation, neck_flexion |
+| Primary joints | none (neck_rotation and neck_flexion are commented out) |
 
 ## Known limitations
 
