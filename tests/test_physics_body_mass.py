@@ -8,7 +8,7 @@ import mujoco
 import numpy as np
 import pytest
 
-from myo_sim.physics.body_mass import scale_body_mass
+from myo_sim.physics.body_mass import scale_body_mass, shift_body_com
 from myo_sim.physics.joint_mechanics import scale_joint_mechanics
 
 
@@ -165,3 +165,68 @@ def test_invalid_mass_modes_and_body_selections_leave_source_unchanged(kwargs: d
         scale_body_mass(original, **kwargs)
     np.testing.assert_array_equal(original.body_mass, before)
     np.testing.assert_array_equal(original.actuator_gainprm, gain)
+
+
+def _with_mass_centres(torso: np.ndarray, arm: np.ndarray) -> mujoco.MjModel:
+    """Free torso and an arm with explicit inertias, two colliding geoms and a site each."""
+    torso_pos, arm_pos = (" ".join(map(str, pos)) for pos in (torso, arm))
+    return mujoco.MjModel.from_xml_string(f"""<mujoco><worldbody><body name="torso"><freejoint/>
+      <inertial pos="{torso_pos}" mass="20" diaginertia=".5 .4 .3"/>
+      <geom type="box" size=".1 .2 .3"/><geom size=".05" pos=".3 0 0"/><site/>
+      <body name="arm" pos="0 0 .4"><joint axis="0 1 0"/>
+        <inertial pos="{arm_pos}" quat=".9 .1 .3 0" mass="3" diaginertia=".05 .04 .03"/>
+        <geom size=".04" pos=".2 0 0" quat=".9 .1 .3 0"/><geom size=".03" pos=".5 0 0"/><site pos=".2 0 0"/>
+      </body></body></worldbody></mujoco>""")
+
+
+@pytest.mark.parametrize("body", ["torso", 2])
+def test_shifted_mass_centre_matches_native_recompilation(body: str | int) -> None:
+    """Every array of the model, among them the frame flags and the collision boxes."""
+    centres, offset = np.array([[0.0, 0.0, 0.0], [0.2, 0.0, 0.0]]), [0.02, 0.01, -0.03]
+    original = _with_mass_centres(*centres)
+    centres[original.body(body).id - 1] += offset
+    native, shifted = _with_mass_centres(*centres), shift_body_com(original, body, offset)
+    arrays = [name for name in dir(native) if isinstance(getattr(native, name), np.ndarray)]
+    assert {"body_ipos", "body_sameframe", "bvh_aabb", "dof_M0"} <= set(arrays)
+    for name in arrays:
+        actual, expected = getattr(shifted, name), getattr(native, name)
+        np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=1e-12, err_msg=name)
+    before, after = mujoco.MjData(original), mujoco.MjData(shifted)
+    mujoco.mj_kinematics(original, before)
+    mujoco.mj_kinematics(shifted, after)
+    np.testing.assert_allclose((after.xipos - before.xipos)[original.body(body).id], offset, atol=1e-12)
+    for name in ("xpos", "geom_xpos", "site_xpos"):
+        np.testing.assert_array_equal(getattr(after, name), getattr(before, name), err_msg=name)
+
+
+def test_shifted_mass_centre_keeps_muscle_strength() -> None:
+    original = _model()
+    shifted = shift_body_com(original, "arm", [0.1, 0.0, 0.0])
+    assert not np.allclose(shifted.actuator_acc0, original.actuator_acc0)
+    for activation in (0.0, 0.4, 1.0):
+        np.testing.assert_allclose(
+            _data(shifted, activation).actuator_force, _data(original, activation).actuator_force, rtol=1e-12
+        )
+
+
+@pytest.mark.parametrize(
+    ("body", "offset"), [(0, [0.1, 0, 0]), ("attachment", [0.1, 0, 0]), ("arm", 0.1), ("arm", [np.nan, 0, 0])]
+)
+def test_invalid_mass_centre_shifts_are_refused(body: str | int, offset: object) -> None:
+    with pytest.raises(ValueError):
+        shift_body_com(_model(), body, offset)
+
+
+def test_mass_centre_of_a_simple_body_cannot_move() -> None:
+    """MuJoCo takes its mass matrix as diagonal, which holds only for a mass centre at the origin."""
+    xml = "<mujoco><worldbody><body name='ball' {}><freejoint/><geom size='.1'/></body></worldbody></mujoco>"
+    with pytest.raises(ValueError, match="simple='false'"):
+        shift_body_com(mujoco.MjModel.from_xml_string(xml.format("")), "ball", [0.1, 0, 0])
+    shifted = shift_body_com(mujoco.MjModel.from_xml_string(xml.format("simple='false'")), "ball", [0.1, 0, 0])
+    np.testing.assert_array_equal(shifted.body("ball").ipos, [0.1, 0, 0])
+
+
+def test_bodies_can_be_selected_by_id() -> None:
+    model = _model()
+    by_id, by_name = (scale_body_mass(model, 6.0, bodies=b) for b in ([2], ["arm"]))
+    np.testing.assert_array_equal(by_id.body_mass, by_name.body_mass)
