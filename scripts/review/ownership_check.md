@@ -7,7 +7,14 @@ Ownership, as REVIEW.md states it:
   geometry and segment scaling, mass and inertia, muscle and tendon parameters, model-only calibration, and physics/plugin
   primitives acting on the model.
 - MyoSuite owns measurement and source adapters, scientific analysis, experiment and subject-fitting workflows, task
-  configuration, rewards, observations, training and CPU/mjlab wiring. None of that belongs here.
+  configuration, rewards, observations, training and CPU/mjlab wiring, except the benchmark-specific evaluation below. None of
+  that belongs here.
+- mm-evalkit owns benchmark-specific evaluation. It states how well a controller, policy or model reproduces the human
+  recordings of a named dataset, and includes the dataset reader, cohort selection, alignment, EMG/GRF comparisons,
+  statistics and exclusion audits. None of that belongs here.
+- Model-only calibration from measured values stays in myo_sim (`calibrate_muscle_strength`). Estimation from measurements,
+  such as subject or marker fitting, stays in MyoSuite (`myosuite.biomechanics`).
+- No module of the library imports MyoSuite or `mm_evalkit`.
 
 pass: the diff adds only library-owned code or models, duplicates no primitive on the base branch, and the description names why it
 belongs in myo_sim, the existing symbols considered or reused, and the code removed or why none could be. Docs, tests and
