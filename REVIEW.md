@@ -16,10 +16,17 @@ consumer side; keep the two in step.
   composition, geometry and segment scaling, mass and inertia, muscle and tendon parameters and model-only calibration, and
   the physics/plugin primitives that act on the model.
 - MyoSuite owns measurement and source adapters, scientific analysis, experiment and subject-fitting workflows, task
-  configuration, rewards, observations, training and CPU/mjlab wiring. A pull request here must not bring that logic into the
-  library, even as a convenience helper. Method-specific trainers and networks stay in MyoSuite's top-level
-  `training/<method>/`, outside its installable package.
-- Export reusable public APIs that do not import MyoSuite, its environments or its trainers.
+  configuration, rewards, observations, training and CPU/mjlab wiring, except the benchmark-specific evaluation below. A pull
+  request here must not bring that logic into the library, even as a convenience helper. Method-specific trainers and networks
+  stay in MyoSuite's top-level `training/<method>/`, outside its installable package.
+- [mm-evalkit](https://github.com/amathislab/mm-evalkit) owns benchmark-specific evaluation. It states how well a controller,
+  policy or model reproduces the human recordings of a named dataset, and includes the dataset reader, cohort selection,
+  alignment, EMG/GRF comparisons, statistics and exclusion audits. MyoSuite keeps the checks that state whether one of its
+  functions or tasks works, on any dataset and with the loader that the check needs, and the parsers of a file format or
+  capture source.
+- Model-only calibration from measured values stays here (`calibrate_muscle_strength`). Estimation from measurements, such as
+  subject or marker fitting, stays in `myosuite.biomechanics`.
+- Export reusable public APIs. No module of the library imports MyoSuite, its environments, its trainers or `mm_evalkit`.
 - Before adding a helper, class or solver, search this repository and MyoSuite for an existing one. When MyoSuite already
   carries a model transform that belongs here, move it (with a MyoSuite PR that switches to the new API behind a version gate)
   instead of writing a second implementation.
