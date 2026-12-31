@@ -242,6 +242,7 @@ def scale_spec(spec: mujoco.MjSpec, scales: Scales, *, total_mass: float | None 
         compiles to the same model as ``spec``.
 
     Raises:
+        TypeError: If ``scales`` is no path and has no ``items``.
         KeyError: If a body is not in the model.
         ValueError: For factors or a ``total_mass`` that are not finite and positive, points that
             cannot be fitted or fit outside 0.5 to 2, an OpenSim file for a model without a
@@ -268,6 +269,7 @@ def scale_report(spec: mujoco.MjSpec, scales: Scales) -> ScaleReport:
         The report of the planned scaling.
 
     Raises:
+        TypeError: If ``scales`` is no path and has no ``items``.
         KeyError: If a body is not in the model.
         ValueError: For factors or points that :func:`scale_spec` refuses.
         NotImplementedError: For meshes shared by geoms needing different scales, connect or weld
@@ -328,6 +330,12 @@ def _plan(spec: mujoco.MjSpec, scales: Scales, total_mass: float | None = None) 
 
         factors, subject, ignored = opensim_body_factors(spec, scales)
         report.skipped += [f"segment {name}: not in this model" for name in ignored]
+    elif not hasattr(scales, "items"):  # also accepts mappings that are no Mapping, such as a ConfigDict
+        raise TypeError(
+            f"scales must map body names to factors or be the path of an OpenSim file, not {type(scales).__name__}. "
+            "For one factor over the whole body pass inherited_scales(spec, {root: factor}). The roots are the bodies "
+            "with a free joint or, without one, the children of the worldbody."
+        )
     else:
         factors = {body: _fit_points(body, *value) if _is_point_pair(value) else value for body, value in scales.items()}
         subject = set(scales)
