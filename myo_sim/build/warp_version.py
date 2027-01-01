@@ -5,7 +5,7 @@ from __future__ import annotations
 import warnings
 from importlib.metadata import PackageNotFoundError, version
 
-# google-deepmind/mujoco_warp#1713, fixed in 3.16. See models/arm/README.md.
+# google-deepmind/mujoco_warp#1713 and #1714, fixed in 3.16. See models/arm/README.md.
 MIN_MUJOCO_WARP = (3, 16)
 _AFFECTED_MODEL_PARTS = ("arm", "hand", "fullbody")
 _warned = False
@@ -35,8 +35,9 @@ def warn_if_old_mujoco_warp(model_name: str) -> None:
     _warned = True
     warnings.warn(
         f"mujoco-warp {installed[0]}.{installed[1]} is installed. Before "
-        f"{MIN_MUJOCO_WARP[0]}.{MIN_MUJOCO_WARP[1]}, arm and hand tendons with a sidesite inside "
-        "their wrap geom can be up to about 3 mm longer on the GPU than in CPU MuJoCo "
-        "(google-deepmind/mujoco_warp#1713). Upgrade if you train on mujoco-warp.",
+        f"{MIN_MUJOCO_WARP[0]}.{MIN_MUJOCO_WARP[1]}, its arm and hand tendons can be longer than "
+        "in CPU MuJoCo: often by up to about 3 mm (google-deepmind/mujoco_warp#1713), and in rare "
+        "postures by tens of millimetres (google-deepmind/mujoco_warp#1714). "
+        f"Train with mujoco-warp {MIN_MUJOCO_WARP[0]}.{MIN_MUJOCO_WARP[1]} or newer.",
         stacklevel=3,
     )

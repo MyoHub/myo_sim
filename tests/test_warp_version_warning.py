@@ -25,7 +25,7 @@ def _install(monkeypatch: pytest.MonkeyPatch, installed: str | None) -> None:
 @pytest.mark.parametrize("name", ["myoarm_r", "myohands", "myofullbody"])
 def test_warns_on_old_version_for_models_with_the_tendons(monkeypatch, name):
     _install(monkeypatch, "3.15.0")
-    with pytest.warns(UserWarning, match="mujoco_warp#1713"):
+    with pytest.warns(UserWarning, match="mujoco_warp#1713.*mujoco_warp#1714"):
         warp_version.warn_if_old_mujoco_warp(name)
 
 

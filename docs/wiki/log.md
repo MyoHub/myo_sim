@@ -2,6 +2,10 @@
 
 Append-only maintenance log, most recent first.
 
+## 2027-01-01 Size of the mujoco-warp tendon errors
+Changed: myo_sim/build/warp_version.py, myo_sim/models/arm/README.md, tests/test_warp_version_warning.py
+Why: the warning and the README named errors of up to about 3 mm. With mujoco-warp 3.11, rare postures give errors of up to 50 mm (#246).
+
 ## 2026-12-23 Optional motion-capture marker sets
 Changed: myo_sim/markersets/__init__.py, myo_sim/models/markersets/, tests/test_markersets.py, tests/test_markerset_ik.py, docs/wiki/repository-map.md, docs/wiki/testing-guide.md, CHANGELOG.md
 Why: fitting motion capture needs the common marker sets as model sites. Fitting markers to recorded data belongs in MyoSuite, so only the resulting positions are kept here.
