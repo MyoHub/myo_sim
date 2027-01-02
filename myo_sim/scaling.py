@@ -287,8 +287,11 @@ def model_digest(model: mujoco.MjModel) -> str:
     """Hex SHA-256 of a compiled model's contents, independent of where its assets are.
 
     Every array, size, name and option counts, except the asset file paths and the sizes that
-    depend on them, so the same model has the same digest on any machine with the same MuJoCo
-    version. Another MuJoCo version compiles a different digest. Floats are hashed exactly.
+    depend on them. Floats are hashed exactly. Compare digests only between machines with the
+    same MuJoCo version and operating system. Another version compiles a different digest, and
+    the Windows and Linux builds of one version compile most models slightly differently. A
+    scaled model can also have another digest on another CPU, because :func:`scale_spec` uses
+    numpy products, whose last digits depend on the CPU.
 
     Args:
         model: The compiled model.
