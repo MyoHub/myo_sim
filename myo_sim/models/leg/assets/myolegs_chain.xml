@@ -96,14 +96,10 @@
         <site name="PSI_l" pos="-0.155 0.035 -0.045"/>
         <site name="Gmax1_at_pelvis_site_glmax1_r" pos="-0.0929654 -0.0868446 0.124923"/>
         <site name="Gmax2_at_pelvis_site_glmax2_r" pos="-0.13018 -0.1232159 0.1219181"/>
-        <site name="Gmax3_at_pelvis_site_glmax3_r" pos="-0.0530013 -0.127251 0.0521302"/>
         <site name="Gmax1_at_pelvis_site_glmax1_l" pos="-0.0929654 -0.0868446 -0.124923"/>
         <site name="Gmax2_at_pelvis_site_glmax2_l" pos="-0.13018 -0.1232159 -0.1219181"/>
-        <site name="Gmax3_at_pelvis_site_glmax3_l" pos="-0.0530013 -0.127251 -0.0521302"/>
         <site name="PS_at_brim_site_psoas_r" pos="-0.0209166 -0.0856869 0.0790765"/>
         <site name="PS_at_brim_site_psoas_l" pos="-0.0209166 -0.0856869 -0.0790765"/>
-        <site name="IL_at_brim_site_iliacus_r" pos="-0.02526034 -0.0256276 0.0928915"/>
-        <site name="IL_at_brim_site_iliacus_l" pos="-0.02526034 -0.0256276 -0.0928915"/>
         <body name="femur_r" pos="-0.056276 -0.07849 0.07726">
             <site name="hip_r" class="myolegs_marker"/>
             <inertial pos="0 -0.195 -0.0005" quat="0.708013 -0.7062 0 0" mass="8.4" diaginertia="0.1694 0.1694 0.0245269" />

@@ -35,6 +35,7 @@ Example fidelity check (glmax1 left/right moment-arm and force-length plot) for 
 
 - Removed wrapping objects for glmax1_l, glmax2_l, glmax1_r, glmax2_r, psoas_l, and psoas_r to prevent wrapping path jumping. Objects removed: Gmax1_at_pelvis_l_wrap, Gmax2_at_pelvis_l_wrap, Gmax1_at_pelvis_r_wrap, Gmax2_at_pelvis_r_wrap, PS_at_brim_l_wrap, PS_at_brim_r_wrap.
 - Changed wrapping object type from `cylinder` to `sphere` for iliacus_l and iliacus_r (IL_at_brim_l_wrap, IL_at_brim_r_wrap) to prevent wrapping path jumping.
+- Removed the side sites of glmax3_l, glmax3_r, iliacus_l, and iliacus_r to prevent wrapping path jumping in scaled models. Without a side site, a tendon takes the shortest path around its wrapping object. Within the joint ranges, the unscaled models take the same path with and without these side sites.
 - Adjusted `lmin` of gaslat_l, gaslat_r, semimem_l, and semimem_r from 0.1 to 0.05 to prevent negative muscle forces.
 - Post-conversion adjustments to kinematic and dynamic behaviors, inertial properties, and joint dynamics properties.
 - Contact geometries based on the [Yeadon measurement method](https://yeadon.readthedocs.io/en/latest/measurements.html#measurements), slightly adjusted to fit the MuJoCo MSK model. Contact properties were optimized for contact-rich behaviors.
