@@ -102,8 +102,8 @@
             </body>
           </body>
         </body>
-        <body name="hamstrings_r_semimem_r-P2" pos="-0.03429 -0.03601 -0.01957">
-          <inertial diaginertia="0.00000001 0.00000001 0.00000001" mass="0.001" pos="0 0 -0.01957" />
+        <body name="hamstrings_r_semimem_r-P2" pos="-0.03429 -0.03601 -0.01891">
+          <inertial diaginertia="0.00000001 0.00000001 0.00000001" mass="0.001" pos="0 0 -0.01891" />
           <joint axis="1 0 0" name="hamstrings_r_semimem_r-P2_x" pos="0 0 0" range="-0.00051 0.00729" type="slide" />
           <joint axis="0 1 0" name="hamstrings_r_semimem_r-P2_y" pos="0 0 0" range="-0.0117 0.00082" type="slide" />
           <site name="hamstrings_r_semimem_r-P2" pos="0 0 0" />
@@ -183,10 +183,10 @@
             <site name="l_heel_btm" type="sphere" pos="0.01 -0.008 0.01" size="0.01" group="3" rgba="0 1 0 0.4" />
             <site name="l_toe_btm" type="sphere" pos="0.17 -0.003 0.01" size="0.01" group="3" rgba="0 1 0 0.4" />
             <body name="toes_l" pos="0.1788 -0.002 -0.00108">
-              <inertial diaginertia="0.0001 0.0001 0.0001" mass="0.2166" pos="0.0346 0.006 -0.0175" quat="0 0.707107 0 0.707107" />
+              <inertial diaginertia="0.0001 0.0001 0.0001" mass="0.2166" pos="0.0346 0.006 0.0175" quat="0 0.707107 0 0.707107" />
               <joint axis="0 0 1" name="mtp_angle_l" damping="0.5" pos="0 0 0" range="-0.523599 0.523599" />
               <geom mesh="toes_l_geom_1_l_bofoot" name="toes_l_geom_1" material="myolegs_mat" rgba="0.8 0.8 0.8 1" type="mesh" />
-              <site name="l_toes_touch" type="box" pos="0.0 -0.002 0.01" size=".05 .025 .075" euler="0 1.5 0" class="myolegs26_touch" />
+              <site name="l_toes_touch" type="box" pos="0.0 -0.002 -0.01" size=".05 .025 .075" euler="0 -1.5 0" class="myolegs26_touch" />
               <site name="edl_l-P5" pos="0.0003 0.0047 -0.0153" />
               <site name="edl_l-P6" pos="0.0443 -0.0004 -0.025" />
               <site name="fdl_l-P6" pos="-0.0019 -0.0078 -0.0147" />
@@ -207,8 +207,8 @@
           <joint axis="0 1 0" name="rect_fem_l_rect_fem_l-P3_y" pos="0 0 0" range="-0.0877 0.00499" type="slide" />
           <site name="rect_fem_l_rect_fem_l-P3" pos="0 0 0" />
         </body>
-        <body name="vasti_l_vas_int_l-P4" pos="0.05647 0.02476 0.001799">
-          <inertial diaginertia="0.00000001 0.00000001 0.00000001" mass="0.001" pos="0 0 0.001799" />
+        <body name="vasti_l_vas_int_l-P4" pos="0.05647 0.02476 -0.001799">
+          <inertial diaginertia="0.00000001 0.00000001 0.00000001" mass="0.001" pos="0 0 -0.001799" />
           <joint axis="1 0 0" name="vasti_l_vas_int_l-P4_x" pos="0 0 0" range="-0.048197 0.01197" type="slide" />
           <joint axis="0 1 0" name="vasti_l_vas_int_l-P4_y" pos="0 0 0" range="-0.09333 0.00276" type="slide" />
           <site name="vasti_l_vas_int_l-P4" pos="0 0 0" />
