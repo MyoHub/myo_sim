@@ -22,7 +22,7 @@ Map of the test suite for agents working in `myo_sim`.
 | `test_markersets.py` | Every marker-set overlay in `models/markersets/` is valid MJCF with confidence classes, builds on `myofullbody` and is left/right symmetric; missing bodies raise or are skipped | After marker-set, site or chain changes |
 | `test_markerset_ik.py` | Inverse kinematics with native primitives (mocap targets plus `connect` equalities on the marker sites) recovers a known whole-body pose from each marker set: marker RMS below 3 mm, observed main joints within 2 degrees | After marker-set, joint or coupling changes |
 | `test_physics_muscle_strength.py` | Active/passive force scaling, selected-muscle scaling, automatic force resolution, spec equivalence, coupled MVC torque probes and bounded strength calibration | After strength-transform or MVC-calibration changes |
-| `test_physics_body_mass.py` | Selected mass modes, native refreshed constants, automatic-force preservation and input ownership | After mass-transform changes |
+| `test_physics_body_mass.py` | Selected mass modes, mass-centre shift, native refreshed constants, automatic-force preservation and input ownership | After mass-transform changes |
 | `test_physics_activation_dynamics.py` | `mjDYN_MUSCLE` rise/relaxation time-constant scaling, spec equivalence, ODE trajectory response and input validation | After activation-dynamics changes |
 | `test_physics_joint_mechanics.py` | Independent 1-DOF joint damping/stiffness/ROM copy transforms, `mjEQ_JOINT` exclusion, automatic-force preservation and input ownership | After joint-mechanics changes |
 | `test_fragment_registry.py` | FragmentRegistry legacy entries and all composed `myo_sim.load()` names build and forward | After `__init__.py` changes |

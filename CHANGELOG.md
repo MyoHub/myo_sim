@@ -2,6 +2,11 @@
 
 Model changes that alter actuators, joints, sites or dynamics are breaking for downstream environments and trained policies. List them here; they ship together in the next release tag.
 
+## Unreleased
+
+- **Mass centre of one body (#241).** `myo_sim.physics.body_mass.shift_body_com(model, body, offset)` returns a copy of a compiled model in which the mass centre of one body is moved along the axes of the body's frame. The mass, the inertia about the mass centre and the muscle strength stay fixed. `scale_body_mass` also accepts body ids. No model file changes.
+- **Clear error for scale factors without body names (#240).** `scale_spec(spec, 1.1)` and `scale_report(spec, 1.1)` raise a `TypeError` that names the accepted forms and points to `inherited_scales` for one factor over the whole body. Before, they raised `AttributeError: 'float' object has no attribute 'items'`.
+
 ## 0.3.0
 
 - **Optional motion-capture marker sets (#141).** `myo_sim.markersets.add_markerset(spec, name)` adds the markers of a set as sites to an uncompiled spec. Six sets ship as MJCF files in `models/markersets/`: `plug_in_gait`, `cmu_41`, `optitrack_baseline_37`, `bath_running`, `opensim_rajagopal2016` and `opensim_gait2392`. The class of each site says how well its position is known. No registered model includes them, so no model changes.

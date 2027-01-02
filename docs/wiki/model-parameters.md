@@ -49,16 +49,17 @@ joint torques do not identify individual synergists, so the fitted factors
 represent effective strength. Task/checkpoint provenance
 and the legacy gain-only sarcopenia convention remain in downstream applications.
 
-## Selected-body mass
+## Selected-body mass and mass centre
 
 ```python
-from myo_sim.physics.body_mass import scale_body_mass
+from myo_sim.physics.body_mass import scale_body_mass, shift_body_com
 
 heavier_arm = scale_body_mass(model, represented_mass=4.5, bodies=["arm"])
 subject = scale_body_mass(model, participant_mass=90, reference_mass=60, bodies=["arm"])
+leaning = shift_body_com(model, "torso", [0.02, 0.0, 0.0])
 ```
 
-These are distinct modes. `represented_mass` sets the selected bodies' total
+The two modes of `scale_body_mass` are distinct. `represented_mass` sets the selected bodies' total
 model mass in kg; the participant/reference mode multiplies their original
 masses by an explicit ratio. A partial limb's mass is not its participant's
 whole-body mass. Supply exactly one mode with positive finite masses.
@@ -74,6 +75,12 @@ statistics (`center`, `extent`, `meansize`) stay unchanged. Default `meanmass`
 and `meaninertia` follow the scaled model; custom values are preserved.
 This does not infer density distributions, resize anatomy or choose a strength
 factor from body mass.
+
+`shift_body_com` moves the mass centre of one body along the axes of the body's
+frame. The mass and the inertia about the mass centre stay fixed. Constants,
+muscle strength, equality settings and statistics are treated as above. The body
+must have mass and must not be compiled as `simple`. Compile such a body with
+`simple='false'` to move its mass centre.
 
 ## Muscle activation time constants
 
