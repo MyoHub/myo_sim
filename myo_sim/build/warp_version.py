@@ -1,13 +1,16 @@
-"""Warn when an installed mujoco-warp gets the arm and hand tendon paths wrong."""
+"""Warn when an installed mujoco-warp gets tendons that wrap a geom wrong."""
 
 from __future__ import annotations
 
 import warnings
 from importlib.metadata import PackageNotFoundError, version
 
-# google-deepmind/mujoco_warp#1713, fixed in 3.16. See models/arm/README.md.
+import mujoco
+
+from .hand import tendon_wrap_geom_names
+
+# google-deepmind/mujoco_warp#1713 and #1714, fixed in 3.16. See models/arm/README.md.
 MIN_MUJOCO_WARP = (3, 16)
-_AFFECTED_MODEL_PARTS = ("arm", "hand", "fullbody")
 _warned = False
 
 
@@ -20,23 +23,25 @@ def _installed_version() -> tuple[int, int] | None:
         return None
 
 
-def warn_if_old_mujoco_warp(model_name: str) -> None:
-    """Warn once per process if *model_name* has tendons that mujoco-warp < 3.16 misplaces.
+def warn_if_old_mujoco_warp(spec: mujoco.MjSpec) -> None:
+    """Warn once per process if a tendon of *spec* wraps a geom and mujoco-warp < 3.16 is installed.
 
     Args:
-        model_name: Registry name of the model being loaded.
+        spec: The model being loaded.
     """
     global _warned
-    if _warned or not any(part in model_name for part in _AFFECTED_MODEL_PARTS):
+    if _warned:
         return
     installed = _installed_version()
-    if installed is None or installed >= MIN_MUJOCO_WARP:
+    if installed is None or installed >= MIN_MUJOCO_WARP or not tendon_wrap_geom_names(spec):
         return
     _warned = True
     warnings.warn(
         f"mujoco-warp {installed[0]}.{installed[1]} is installed. Before "
-        f"{MIN_MUJOCO_WARP[0]}.{MIN_MUJOCO_WARP[1]}, arm and hand tendons with a sidesite inside "
-        "their wrap geom can be up to about 3 mm longer on the GPU than in CPU MuJoCo "
-        "(google-deepmind/mujoco_warp#1713). Upgrade if you train on mujoco-warp.",
+        f"{MIN_MUJOCO_WARP[0]}.{MIN_MUJOCO_WARP[1]}, tendons can be longer than in CPU "
+        "MuJoCo: arm and hand tendons often by up to about 3 mm "
+        "(google-deepmind/mujoco_warp#1713), and in rare postures every tendon that wraps "
+        "a geom by up to about 230 mm (google-deepmind/mujoco_warp#1714). "
+        f"Train with mujoco-warp {MIN_MUJOCO_WARP[0]}.{MIN_MUJOCO_WARP[1]} or newer.",
         stacklevel=3,
     )

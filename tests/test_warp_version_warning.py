@@ -5,6 +5,7 @@ from importlib.metadata import PackageNotFoundError
 
 import pytest
 
+import myo_sim
 from myo_sim.build import warp_version
 
 
@@ -22,44 +23,35 @@ def _install(monkeypatch: pytest.MonkeyPatch, installed: str | None) -> None:
     monkeypatch.setattr(warp_version, "version", fake_version)
 
 
-@pytest.mark.parametrize("name", ["myoarm_r", "myohands", "myofullbody"])
-def test_warns_on_old_version_for_models_with_the_tendons(monkeypatch, name):
+@pytest.mark.parametrize("name", ["myoarm_r", "myohands", "myofullbody", "myolegs", "myotorso", "myoelbow"])
+def test_warns_on_old_version_for_models_with_wrap_geoms(monkeypatch, name):
     _install(monkeypatch, "3.15.0")
-    with pytest.warns(UserWarning, match="mujoco_warp#1713"):
-        warp_version.warn_if_old_mujoco_warp(name)
+    with pytest.warns(UserWarning, match="mujoco_warp#1713.*mujoco_warp#1714"):
+        myo_sim.load_spec(name)
 
 
 def test_warns_once_per_process(monkeypatch):
     _install(monkeypatch, "3.15.0")
     with pytest.warns(UserWarning):
-        warp_version.warn_if_old_mujoco_warp("myoarm_r")
+        myo_sim.load_spec("myoelbow")
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        warp_version.warn_if_old_mujoco_warp("myoarm_r")
+        myo_sim.load_spec("myoelbow")
 
 
 @pytest.mark.parametrize(
     ("installed", "name"),
     [
-        ("3.16.0", "myoarm_r"),
+        ("3.16.0", "myoelbow"),
         ("3.17.1", "myofullbody"),
-        ("4.0.0", "myofullbody"),
-        (None, "myoarm_r"),
-        ("dev", "myoarm_r"),
-        ("3.15.0", "myolegs"),
-        ("3.15.0", "myotorso"),
+        ("4.0.0", "myoelbow"),
+        (None, "myoelbow"),
+        ("dev", "myoelbow"),
+        ("3.15.0", "myolegs26"),  # no wrap geoms
     ],
 )
 def test_silent_when_not_affected(monkeypatch, installed, name):
     _install(monkeypatch, installed)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        warp_version.warn_if_old_mujoco_warp(name)
-
-
-def test_load_spec_runs_the_check(monkeypatch):
-    import myo_sim
-
-    _install(monkeypatch, "3.15.0")
-    with pytest.warns(UserWarning, match="mujoco_warp#1713"):
-        myo_sim.load_spec("myoarm_r")
+        myo_sim.load_spec(name)
