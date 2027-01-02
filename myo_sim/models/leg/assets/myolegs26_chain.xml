@@ -132,8 +132,8 @@
     <body name="femur_l" pos="-0.0707 -0.0661 -0.0835">
       <inertial diaginertia="0.1412 0.145 0.0351" mass="9.3014" pos="0 -0.2 0" quat="0.5 0.5 -0.5 0.5" />
       <joint axis="0 0 1" name="hip_flexion_l" pos="0 0 0" range="-0.349 2.356" />
-      <joint axis="1 0 0" name="hip_adduction_l" pos="0 0 0" range="-0.873 0.524" />
-      <joint axis="0 1 0" name="hip_rotation_l" pos="0 0 0" range="-0.698 0.698" />
+      <joint axis="-1 0 0" name="hip_adduction_l" pos="0 0 0" range="-0.873 0.524" />
+      <joint axis="0 -1 0" name="hip_rotation_l" pos="0 0 0" range="-0.698 0.698" />
       <geom mesh="femur_l_geom_1_l_femur" name="femur_l_geom_1" material="myolegs_mat" rgba="0.8 0.8 0.8 1" type="mesh" />
       <site name="abd_l_glut_med2_l-P2" pos="-0.0258 -0.0058 -0.0527" />
       <site name="add_l_add_mag1_l-P2" pos="-0.0045 -0.1211 -0.0339" />
