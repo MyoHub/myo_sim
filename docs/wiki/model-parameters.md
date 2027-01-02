@@ -79,8 +79,9 @@ factor from body mass.
 `shift_body_com` moves the mass centre of one body along the axes of the body's
 frame. The mass and the inertia about the mass centre stay fixed. Constants,
 muscle strength, equality settings and statistics are treated as above. The body
-must have mass and must not be compiled as `simple`. Compile such a body with
-`simple='false'` to move its mass centre.
+must have mass and must not be compiled as `simple`. To move the mass centre of
+such a body, set `simple='false'` on its `<body>` element and compile the model
+again.
 
 ## Muscle activation time constants
 

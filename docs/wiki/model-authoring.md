@@ -16,7 +16,7 @@ Contains only `<general>` or `<muscle>` elements with `gainprm`, `biasprm`, and 
 
 ### `*_tendon.xml` — spatial tendon routing
 
-Contains `<spatial>` elements that list sites and wrapping geoms in anatomical order. Sites are referenced by name — they must already exist in `*_chain.xml`. Each wrapping step uses `<geom geom="name"/>`, with an optional `sidesite="sidesite_name"`. The geom and the side site are defined in `*_chain.xml`.
+Contains `<spatial>` elements that list sites and wrapping geoms in anatomical order. Sites are referenced by name. They must already exist in `*_chain.xml`. Each wrapping step uses `<geom geom="name"/>`, with an optional `sidesite="sidesite_name"`. The geom and the side site are defined in `*_chain.xml`.
 
 ### `*_assets.xml` — mesh/material/texture/default declarations
 
@@ -95,7 +95,7 @@ Then reference them in the tendon:
 <geom geom="NewMuscle_wrap_r" sidesite="NewMuscle_wrap_sidesite_r"/>
 ```
 
-The `sidesite` is optional. Without one, the tendon takes the shorter way around the geom. A site outside the geom keeps the tendon on the side where the site lies. Use one where the shorter way can change sides, and put it on the body of the geom in the middle of the wrapped arc. On MuJoCo 3, a site near the end of the arc can send the tendon the long way around once the model is scaled or a joint passes its limit (#244). A site inside the geom makes the tendon follow the inside of the geom. `DELT2`, `EDC2` and other tendons of the arm and hand use this, so do not move such a site out. A `sidesite` name that does not exist is an error at load time.
+The `sidesite` is optional. Without one, the tendon takes the shorter way around the geom. A site outside the geom keeps the tendon on the side where the site lies. Use one where the shorter way can change sides, and put it on the body of the geom in the middle of the wrapped arc. On MuJoCo 3.11.0, a site near the end of the arc can send the tendon the long way around once the model is scaled or a joint passes its limit (#244). A site inside the geom makes the tendon follow the inside of the geom. `DELT2`, `EDC2` and other tendons of the arm and hand use this, so do not move such a site out. A `sidesite` name that does not exist is an error at load time.
 
 ---
 
