@@ -2,6 +2,12 @@
 
 Model changes that alter actuators, joints, sites or dynamics are breaking for downstream environments and trained policies. List them here; they ship together in the next release tag.
 
+## Unreleased
+
+- **Left hip axes of `myolegs26` (#243).** The axes of `hip_adduction_l` and `hip_rotation_l` are now `-1 0 0` and `0 -1 0`, as in `myolegs` (before: `1 0 0` and `0 1 0`). Equal left and right angles give mirrored legs, and positive angles are adduction and internal rotation on both sides. The numbers of the joint ranges are unchanged, so the left hip allows 50 deg of abduction and 30 deg of adduction like the right hip (before: 30 and 50). Muscle paths, masses, actuators and the action layout are unchanged. Downstream: both joints reverse their sign in `qpos`, `qvel` and joint torques. Negate them in recorded data and in the observations of trained policies, or retrain. Recorded `hip_adduction_l` angles below -0.524 rad (more than 30 deg of adduction) lie outside the new range.
+- **Mass centre of one body (#241).** `myo_sim.physics.body_mass.shift_body_com(model, body, offset)` returns a copy of a compiled model in which the mass centre of one body is moved along the axes of the body's frame. The mass, the inertia about the mass centre and the muscle strength stay fixed. `scale_body_mass` also accepts body ids. No model file changes.
+- **Clear error for scale factors without body names (#240).** `scale_spec(spec, 1.1)` and `scale_report(spec, 1.1)` raise a `TypeError` that names the accepted forms and points to `inherited_scales` for one factor over the whole body. Before, they raised `AttributeError: 'float' object has no attribute 'items'`.
+
 ## 0.3.0
 
 - **Optional motion-capture marker sets (#141).** `myo_sim.markersets.add_markerset(spec, name)` adds the markers of a set as sites to an uncompiled spec. Six sets ship as MJCF files in `models/markersets/`: `plug_in_gait`, `cmu_41`, `optitrack_baseline_37`, `bath_running`, `opensim_rajagopal2016` and `opensim_gait2392`. The class of each site says how well its position is known. No registered model includes them, so no model changes.

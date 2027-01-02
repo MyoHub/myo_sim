@@ -2,6 +2,14 @@
 
 Append-only maintenance log, most recent first.
 
+## 2027-01-02 Left hip axes of myolegs26
+Changed: myo_sim/models/leg/assets/myolegs26_chain.xml, tests/test_leg_muscle_symmetry.py (#243), docs/wiki/testing-guide.md, CHANGELOG.md
+Why: positive hip_adduction_l abducted the left leg and positive hip_rotation_l rotated it outwards, opposite to the right leg, to myolegs and to OpenSim's gait2392.
+
+## 2027-01-02 Mass centre, scale factors and side sites in the documentation
+Changed: CHANGELOG.md, docs/wiki/model-parameters.md, docs/wiki/model-authoring.md, docs/wiki/repository-map.md, docs/wiki/testing-guide.md
+Why: `shift_body_com` (#241) and the error for scale factors without body names (#240) had no entry. The authoring guide said that a wrap without a side site, or with one on another body, does not load. MuJoCo compiles both.
+
 ## 2026-12-23 Optional motion-capture marker sets
 Changed: myo_sim/markersets/__init__.py, myo_sim/models/markersets/, tests/test_markersets.py, tests/test_markerset_ik.py, docs/wiki/repository-map.md, docs/wiki/testing-guide.md, CHANGELOG.md
 Why: fitting motion capture needs the common marker sets as model sites. Fitting markers to recorded data belongs in MyoSuite, so only the resulting positions are kept here.

@@ -35,7 +35,7 @@ myo_sim/              # installable Python package
     fatigue_jax.py    # the same fatigue step in JAX
     muscle_groups.py  # functional muscle groups, keys of the fatigue parameters
     muscle_strength.py # native peak-force resolution, strength transforms and MVC torque calibration
-    body_mass.py      # selected-body mass/inertia transforms with refreshed constants
+    body_mass.py      # selected-body mass/inertia and mass-centre transforms with refreshed constants
     activation_dynamics.py # mjDYN_MUSCLE activation and deactivation time-constant transforms
     joint_mechanics.py # passive joint damping, stiffness and range-of-motion copy transforms
     hill_muscle.py    # portable Hill-type muscle curves (NumPy/torch) and joint-torque MjSpec compiler
