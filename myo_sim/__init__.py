@@ -201,8 +201,6 @@ def load_spec(
     from myo_sim.build.compose import ALIASES, build_spec
     from myo_sim.build.warp_version import warn_if_old_mujoco_warp
 
-    warn_if_old_mujoco_warp(ALIASES.get(name, name))
-
     build_kwargs = build_kwargs or {}
     composed_models = _composed_models()
     if name in composed_models:
@@ -213,6 +211,7 @@ def load_spec(
             inertia_floor=inertia_floor,
             build_kwargs=build_kwargs,
         )
+        warn_if_old_mujoco_warp(spec)
         return spec
 
     if name not in REGISTRY:
@@ -220,6 +219,7 @@ def load_spec(
         raise ValueError(f"Unknown model {name!r}. Available: {available}")
 
     spec = mujoco.MjSpec.from_file(str(get_xml_path(name)))
+    warn_if_old_mujoco_warp(spec)
     return spec
 
 
