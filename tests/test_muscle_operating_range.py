@@ -11,6 +11,7 @@ import pytest
 import myo_sim
 from myo_sim.build.compose import MODEL_REGISTRY
 from myo_sim.physics.joint_coupling import JointCouplings, project_joint_couplings
+from myo_sim.scaling import free_joints
 
 # Documented in docs/wiki/postures.md: LAT1 / LAT1_l sit at L_norm = -0.977 on dev.
 LEGACY_OUTSIDE_OPERATING_RANGE: frozenset[str] = frozenset({"LAT1", "LAT1_l"})
@@ -69,14 +70,8 @@ def _sample_postures(model: mujoco.MjModel) -> np.ndarray:
         q_ref = model.qpos0.copy()
         project_joint_couplings(couplings, q_ref)
 
-    dependent_qpos = set(couplings.locked_qpos.tolist()) | set(couplings.dep_qpos.tolist())
-    limited_joints = [
-        jnt
-        for jnt in range(model.njnt)
-        if model.jnt_type[jnt] in (mujoco.mjtJoint.mjJNT_HINGE, mujoco.mjtJoint.mjJNT_SLIDE)
-        and model.jnt_limited[jnt]
-        and int(model.jnt_qposadr[jnt]) not in dependent_qpos
-    ]
+    limited_joints = free_joints(model)
+    assert limited_joints, "no limited joint to sample"
 
     poses = np.repeat(q_ref[None, :], 1 + len(ROM_FRACTIONS), axis=0)
     for row, frac in enumerate(ROM_FRACTIONS, start=1):
