@@ -111,7 +111,7 @@
         <spatial name="glmax3_r_tendon" springlength="0.0697166" class="myolegs_muscle">
             <site site="glmax3-P1_r"/>
             <site site="glmax3-P2_r"/>
-            <geom geom="Gmax3_at_pelvis_wrap_r" sidesite="Gmax3_at_pelvis_site_glmax3_r"/>
+            <geom geom="Gmax3_at_pelvis_wrap_r"/>
             <site site="glmax3-P3_r"/>
             <site site="glmax3-P4_r"/>
         </spatial>
@@ -148,7 +148,7 @@
         <spatial name="iliacus_r_tendon" springlength="0.0961207" class="myolegs_muscle">
             <site site="iliacus-P1_r"/>
             <site site="iliacus-P2_r"/>
-            <geom geom="IL_at_brim_wrap_r" sidesite="IL_at_brim_site_iliacus_r"/>
+            <geom geom="IL_at_brim_wrap_r"/>
             <site site="iliacus-P3_r"/>
             <site site="iliacus-P4_r"/>
         </spatial>
@@ -356,7 +356,7 @@
         <spatial name="glmax3_l_tendon" springlength="0.0697166" class="myolegs_muscle">
             <site site="glmax3-P1_l"/>
             <site site="glmax3-P2_l"/>
-            <geom geom="Gmax3_at_pelvis_wrap_l" sidesite="Gmax3_at_pelvis_site_glmax3_l"/>
+            <geom geom="Gmax3_at_pelvis_wrap_l"/>
             <site site="glmax3-P3_l"/>
             <site site="glmax3-P4_l"/>
         </spatial>
@@ -393,7 +393,7 @@
         <spatial name="iliacus_l_tendon" springlength="0.0961207" class="myolegs_muscle">
             <site site="iliacus-P1_l"/>
             <site site="iliacus-P2_l"/>
-            <geom geom="IL_at_brim_wrap_l" sidesite="IL_at_brim_site_iliacus_l"/>
+            <geom geom="IL_at_brim_wrap_l"/>
             <site site="iliacus-P3_l"/>
             <site site="iliacus-P4_l"/>
         </spatial>
