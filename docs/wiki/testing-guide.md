@@ -28,7 +28,7 @@ Map of the test suite for agents working in `myo_sim`.
 | `test_fragment_registry.py` | FragmentRegistry legacy entries and all composed `myo_sim.load()` names build and forward | After `__init__.py` changes |
 | `test_passive_torso_build.py` | Passive torso scaffold builds without error | After torso XML or compose changes |
 | `test_legs_abdomen_build.py` | `myolegs_abdomen` model builds without error | After legs or abdomen changes |
-| `test_leg_muscle_symmetry.py` | Leg muscle moment arms are symmetric between left and right | After `myolegs` XML changes |
+| `test_leg_muscle_symmetry.py` | In `myolegs` and `myolegs26`, leg muscle moment arms are symmetric between left and right, and equal hip angles give mirrored legs | After `myolegs` or `myolegs26` XML changes |
 | `test_torso_muscle_symmetry.py` | Torso muscle moment arms are symmetric between left and right | After `myotorso` XML changes |
 | `test_scaling.py` | `scale_spec` rules on synthetic specs, `myolegs` and `myofullbody`: exact similarity, per-axis factors, refusals, couplings, ties, keyframes, OpenSim files, point fits, refit, checks | After `scaling*.py` or `opensim_scales.py` changes, and after adding bodies, joints or tendon types |
 | `test_scaling_ball.py`, `test_scaling_fixed_muscle.py`, `test_scaling_refit.py`, `test_scaling_validation.py` | Ball-joint moment arms, muscles on fixed tendons, the wrap paths the refit compares, and inputs the checks refuse | After `scaling*.py` changes |
